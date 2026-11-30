@@ -34,6 +34,7 @@ class Segment:
     slot: float = 0.0  # thời gian được phép nói: start → start câu sau
     rate: int = 0  # edge-tts rate (%)
     shortened: bool = False
+    tts_failed: bool = False  # edge-tts hỏng hết các lần thử → câu này im lặng
     dur: float = 0.0
     placed_at: float = 0.0
     audio: Any = field(default=None, repr=False)
@@ -48,6 +49,7 @@ class Segment:
             "vi": self.vi,
             "rate": self.rate,
             "shortened": self.shortened,
+            "tts_failed": self.tts_failed,
             "dur": round(self.dur, 3),
             "placed_at": round(self.placed_at, 3),
             "drift": round(self.placed_at - self.start, 3),

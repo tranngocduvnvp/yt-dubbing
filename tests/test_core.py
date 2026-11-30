@@ -75,3 +75,31 @@ def test_compute_chunk_slots():
     cs = [Chunk(0, 0.0, 0.8, "a"), Chunk(1, 2.0, 2.5, "b")]
     compute_chunk_slots(cs)
     assert cs[0].slot == 2.0 and cs[1].slot == 1.5
+
+
+def test_synth_variants_change_rate_or_final_punct():
+    from ytdub.audio import synth_variants
+
+    vs = synth_variants("giữ nó.", 10)
+    assert vs[0] == ("giữ nó.", 10)
+    assert ("giữ nó", 10) in vs and ("giữ nó.", 12) in vs
+    assert synth_variants("giữ nó", 0)[2] == ("giữ nó.", 0)
+
+
+def test_fit_one_failed_sentence_does_not_kill_run(monkeypatch, tmp_path):
+    import asyncio
+
+    from ytdub import audio
+    from ytdub.pipeline import Options, fit_segments
+
+    async def fake_synth(text, voice, rate, cache_dir):
+        if text == "hỏng":
+            raise RuntimeError("1006")
+        return tmp_path / "x.mp3"
+
+    monkeypatch.setattr(audio, "synth", fake_synth)
+    monkeypatch.setattr(audio, "decode", lambda p, sr: np.ones(sr, np.float32) * 0.5)
+    segs = [Segment(0, 0.0, 1.0, "a", "được", slot=2.0), Segment(1, 2.0, 3.0, "b", "hỏng", slot=2.0)]
+    asyncio.run(fit_segments(segs, None, Options(), tmp_path))
+    assert segs[0].dur > 0 and not segs[0].tts_failed
+    assert segs[1].tts_failed and segs[1].dur == 0

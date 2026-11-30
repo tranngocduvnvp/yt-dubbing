@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import random
 import shutil
 import subprocess
 import wave
@@ -22,25 +23,43 @@ def ffmpeg_exe() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+def _alt_text(text: str) -> str:
+    t = text.rstrip()
+    return t.rstrip(".!?…;,") if t and t[-1] in ".!?…;," else t + "."
+
+
+def synth_variants(text: str, rate: int) -> list[tuple[str, int]]:
+    """Các biến thể (câu, rate) để gọi lại khi edge-tts từ chối.
+
+    Dịch vụ hay đóng kết nối (1006, "received: turn.start, response") với vài tổ hợp câu + rate cụ thể, gọi lại y hệt
+    vẫn hỏng; chỉ cần đổi rate 2–3% hoặc bỏ / thêm dấu câu cuối là đọc được. Khác biệt đó tai không nghe ra.
+    """
+    alt = _alt_text(text)
+    return [(text, rate), (text, rate), (alt, rate), (text, rate + 2), (alt, rate + 2), (text, rate + 3),
+            (alt, rate + 4), (text, rate - 2), (alt, rate + 1), (text, rate + 5)]
+
+
 async def synth(text: str, voice: str, rate: int, cache_dir: Path) -> Path:
-    """Gọi edge-tts, cache mp3 theo (voice, rate, text)."""
+    """Gọi edge-tts, cache mp3 theo (voice, rate, text) gốc."""
     key = hashlib.sha1(f"{voice}|{rate}|{text}".encode()).hexdigest()
     path = cache_dir / f"{key}.mp3"
     if path.exists() and path.stat().st_size > 0:
         return path
     cache_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
-    # dịch vụ edge-tts thỉnh thoảng đóng kết nối giữa chừng (1006) → thử lại, giãn dần
-    for attempt in range(6):
+    variants = synth_variants(text, rate)
+    for attempt, (t, r) in enumerate(variants):
         try:
             # có lúc treo ở bước kết nối → tự cắt sau 45 s để vòng thử lại chạy
-            await asyncio.wait_for(edge_tts.Communicate(text, voice, rate=f"{rate:+d}%").save(str(tmp)), 45)
+            await asyncio.wait_for(edge_tts.Communicate(t, voice, rate=f"{r:+d}%").save(str(tmp)), 45)
+            if tmp.stat().st_size == 0:
+                raise RuntimeError("edge-tts trả audio rỗng")
             tmp.replace(path)
             return path
         except Exception:
-            if attempt == 5:
+            if attempt == len(variants) - 1:
                 raise
-            await asyncio.sleep(min(2 ** attempt, 15))
+            await asyncio.sleep(min(0.5 * 2**attempt, 8) + random.random())
     raise AssertionError("unreachable")
 
 

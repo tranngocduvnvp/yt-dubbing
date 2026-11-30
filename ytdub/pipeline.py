@@ -31,7 +31,7 @@ class Options:
     max_rate: int = 35  # trần tăng tốc edge-tts (%)
     shorten_ratio: float = 1.3  # dài hơn slot bao nhiêu lần thì nhờ LLM rút gọn
     sr: int = 24000
-    tts_concurrency: int = 4
+    tts_concurrency: int = 2  # edge-tts dễ từ chối khi gọi dồn
     gap: float = 0.08  # khoảng nghỉ tối thiểu giữa hai câu khi bị trôi
     until: float | None = None  # chỉ làm N giây đầu (thử nhanh, đỡ tốn)
     max_height: int = 720
@@ -68,9 +68,17 @@ async def fit_segments(segs: list[Segment], translator: Translator | None, o: Op
             s.audio, s.dur, s.rate = np.zeros(0, np.float32), 0.0, rate
             return
         async with sem:
-            path = await audio.synth(s.vi, o.voice, rate, tts_dir)
+            try:
+                path = await audio.synth(s.vi, o.voice, rate, tts_dir)
+            except Exception as e:  # một câu hỏng không được làm hỏng cả video; chạy lại lệnh sẽ thử lại câu đó
+                keep = s.audio is not None and len(s.audio) > 0  # đã có bản đọc trước (rate thấp hơn) → giữ bản đó
+                log(f"[tts] ! câu {s.id} ({s.start:.1f}s) edge-tts hỏng sau mọi lần thử ({type(e).__name__}),"
+                    f" {'giữ bản đọc trước' if keep else 'để im lặng'}")
+                if not keep:
+                    s.audio, s.dur, s.rate, s.tts_failed = np.zeros(0, np.float32), 0.0, rate, True
+                return
         x = audio.trim_silence(await asyncio.to_thread(audio.decode, path, o.sr), o.sr)
-        s.audio, s.dur, s.rate = x, len(x) / o.sr, rate
+        s.audio, s.dur, s.rate, s.tts_failed = x, len(x) / o.sr, rate, False
 
     log(f"[tts] {len(segs)} câu, rate +0%")
     await asyncio.gather(*(render(s, 0) for s in segs))
@@ -108,10 +116,12 @@ def stats(segs: list[Segment]) -> str:
         return "0 câu"
     drifts = [s.placed_at - s.start for s in segs]
     sped = [s.rate for s in segs if s.rate > 0]
+    failed = sum(s.tts_failed for s in segs)
     return (
         f"{len(segs)} câu · rút gọn {sum(s.shortened for s in segs)} · tăng tốc {len(sped)}"
         f"{f' (tb +{sum(sped) / len(sped):.0f}%, max +{max(sped)}%)' if sped else ''}"
         f" · trôi > 0.3s: {sum(d > 0.3 for d in drifts)} · trôi max {max(drifts):.2f}s"
+        + (f" · ! {failed} câu edge-tts hỏng (im lặng) — chạy lại lệnh để thử lại" if failed else "")
     )
 
 
