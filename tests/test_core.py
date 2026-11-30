@@ -1,0 +1,77 @@
+import numpy as np
+
+from ytdub.models import Chunk, Segment, Word
+from ytdub.pipeline import compute_slots, next_rate, place
+from ytdub.segment import chunk_words, compute_chunk_slots, make_batches
+from ytdub.subs import parse_json3, pick_track
+from ytdub.translate import validate_groups
+
+
+def test_parse_json3_auto_words_and_tags():
+    data = {
+        "events": [
+            {"tStartMs": 0, "dDurationMs": 5000, "segs": [{"utf8": "hi"}, {"utf8": " this", "tOffsetMs": 400}]},
+            {"tStartMs": 2000, "dDurationMs": 100, "aAppend": 1, "segs": [{"utf8": "\n"}]},
+            {"tStartMs": 3000, "dDurationMs": 1000, "segs": [{"utf8": "[Music]"}]},
+            {"tStartMs": 5000, "dDurationMs": 2000, "segs": [{"utf8": "two words"}]},
+        ]
+    }
+    words = parse_json3(data)
+    assert [w.text for w in words] == ["hi", "this", "two", "words"]
+    assert words[1].start == 0.4
+    assert words[2].start == 5.0 and words[3].start == 6.0  # chia đều trong event
+
+
+def test_pick_track_prefers_manual_then_orig():
+    j = [{"ext": "vtt", "url": "v"}, {"ext": "json3", "url": "J"}]
+    assert pick_track({"subtitles": {"en-US": j}, "automatic_captions": {"en": j}})[1] == "manual"
+    info = {"subtitles": {}, "automatic_captions": {"en": [{"ext": "json3", "url": "A"}], "en-orig": j}}
+    assert pick_track(info)[2] == "en-orig"
+
+
+def test_chunk_words_breaks():
+    ws = [Word(0.0, "hello"), Word(0.3, "world."), Word(0.6, "next"), Word(2.0, "after"), Word(2.2, ">>"),
+          Word(2.4, "new")]
+    cs = chunk_words(ws)
+    assert [c.text for c in cs] == ["hello world.", "next", "after", "new"]
+    assert cs[1].end == 0.6 + 0.5  # gap dài → end = start + 0.5
+    many = [Word(i * 0.2, f"w{i}") for i in range(30)]
+    assert [len(c.text.split()) for c in chunk_words(many, max_words=12)] == [12, 12, 6]
+
+
+def test_make_batches_cut_at_sentence_end():
+    cs = [Chunk(i, i * 1.0, i + 0.9, "a" if i != 44 else "end.") for i in range(130)]
+    bs = make_batches(cs, target=50, slack=12)
+    assert sum(len(b) for b in bs) == 130
+    assert bs[0][-1].id == 44
+
+
+def test_validate_groups_keeps_valid_and_reports_missing():
+    data = {"groups": [{"ids": [0, 1], "vi": "a"}, {"ids": [3, 2], "vi": "sai thứ tự"}, {"ids": [4], "vi": "b"},
+                       {"ids": [4], "vi": "trùng"}, {"ids": [9], "vi": "lạ"}]}
+    groups, missing = validate_groups(data, [0, 1, 2, 3, 4])
+    assert groups == [([0, 1], "a"), ([4], "b")]
+    assert missing == [2, 3]
+
+
+def test_slots_rate_and_place_drift():
+    segs = [Segment(0, 0.0, 1.0, "a"), Segment(1, 1.5, 2.5, "b"), Segment(2, 5.0, 6.0, "c")]
+    compute_slots(segs, total=10.0)
+    assert [s.slot for s in segs] == [1.5, 3.5, 3.0]
+    s = Segment(0, 0, 1, "x", slot=2.0, dur=2.6)
+    assert next_rate(s, 35) == 33  # 100*1.3 - 100 + 3
+    assert next_rate(Segment(0, 0, 1, "x", slot=1.0, dur=3.0), 35) == 35
+    sr = 100
+    for seg, d in zip(segs, [2.0, 1.0, 1.0], strict=True):
+        seg.audio, seg.dur = np.ones(int(d * sr), np.float32), d
+    track = place(segs, total=10.0, sr=sr, gap=0.1)
+    assert segs[0].placed_at == 0.0
+    assert abs(segs[1].placed_at - 2.1) < 1e-9  # câu 0 nói lố → câu 1 trôi
+    assert segs[2].placed_at == 5.0  # khoảng lặng kéo về đúng mốc
+    assert len(track) == 1000
+
+
+def test_compute_chunk_slots():
+    cs = [Chunk(0, 0.0, 0.8, "a"), Chunk(1, 2.0, 2.5, "b")]
+    compute_chunk_slots(cs)
+    assert cs[0].slot == 2.0 and cs[1].slot == 1.5

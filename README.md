@@ -1,0 +1,57 @@
+# ytdub — thuyết minh video YouTube Anh → Việt
+
+Nhập link YouTube → lấy phụ đề tiếng Anh của chính YouTube → Qwen3.8-Flash gom câu + dịch → edge-tts đọc →
+khớp từng câu vào đúng khung hình → xuất mp4 (tiếng gốc tự nhỏ đi khi có giọng thuyết minh).
+
+## Cài đặt
+
+```bash
+uv venv -p 3.12 .venv && uv pip install -p .venv -e ".[dev]"   # hoặc: python -m venv .venv && pip install -e ".[dev]"
+cp .env.example .env    # điền DASHSCOPE_API_KEY
+```
+
+Không cần cài ffmpeg: nếu máy không có, tool tự dùng bản ffmpeg tĩnh của `imageio-ffmpeg`.
+
+## Dùng
+
+```bash
+.venv/bin/ytdub "https://www.youtube.com/watch?v=VIDEO_ID"                 # → out/VIDEO_ID.vi.mp4
+.venv/bin/ytdub URL --until 60                                             # thử 60 giây đầu, rẻ + nhanh
+.venv/bin/ytdub URL --voice vi-VN-NamMinhNeural --orig-volume 0.6
+.venv/bin/ytdub URL --audio-only                                           # chỉ voice.wav + vi.srt
+```
+
+Trong `work/<VIDEO_ID>/` có `segments.json` (từng câu: en, vi, slot, rate, độ trôi) và `vi.srt` để soi lỗi.
+Chạy lại cùng video không tốn thêm tiền: kết quả LLM cache ở `.cache/llm/`, mp3 edge-tts cache ở `work/<id>/tts_cache/`.
+
+## Cách khớp khung hình
+
+1. **Phụ đề**: lấy json3 của YouTube (ưu tiên phụ đề người làm, sau đó phụ đề tự động `en-orig`). json3 của phụ
+   đề tự động có mốc thời gian từng từ, không bị lặp chữ như vtt. Bỏ `[Music]`, `♪`…
+2. **Mẩu**: cắt chuỗi từ thành mẩu ngắn (≤ 12 từ) ở chỗ người nói ngừng > 0.6 s hoặc ở dấu câu.
+3. **LLM (một lần gọi / lô ~50 mẩu, chạy song song)**: gom các mẩu liên tiếp thành câu hoàn chỉnh (phụ đề tự động
+   không có dấu câu, dịch từng mẩu cụt sẽ rất dở), dịch kiểu văn nói, sửa lỗi nghe sai ("pfka" → Kafka), và giữ
+   số âm tiết ≤ ngân sách = thời lượng × `--sps` (mặc định 4 âm tiết/giây — đo được của giọng HoaiMy ở tốc độ gốc). Mẩu nào LLM bỏ sót / gom sai thì dịch
+   riêng lại.
+4. **Slot** của mỗi câu = từ lúc nó bắt đầu tới lúc câu sau bắt đầu (được mượn khoảng lặng giữa hai câu).
+5. **Khớp**: TTS ở +0% → đo độ dài thật (đã cắt lặng hai đầu).
+   - dài hơn slot > 1.3 lần → nhờ LLM rút gọn (gom một lần gọi), TTS lại;
+   - vẫn dài hơn slot → TTS lại với `rate=+X%` của edge-tts (tự nhiên hơn kéo nhanh audio), trần `--max-rate 35`.
+6. **Đặt**: mỗi câu đặt đúng mốc bắt đầu; nếu câu trước còn đang nói thì lùi ngay sau nó, khoảng lặng kế tiếp
+   kéo về đúng mốc.
+7. **Trộn**: ffmpeg `sidechaincompress` — tiếng gốc tự nhỏ khi có giọng thuyết minh, giữ nhạc nền lúc không nói.
+
+## Tinh chỉnh
+
+| Triệu chứng (xem log `[fit]` / segments.json) | Chỉnh |
+|---|---|
+| Nhiều câu bị tăng tốc / trôi | giảm `--sps` (vd 3.6) để LLM dịch gọn hơn ngay từ đầu |
+| Giọng thuyết minh lúc nào cũng chậm, nhiều khoảng lặng | tăng `--sps` (vd 4.5) |
+| Tiếng gốc vẫn lấn giọng thuyết minh | `--orig-volume 0.5` |
+| Model khác / endpoint khác (OpenRouter, vLLM…) | `LLM_MODEL`, `LLM_BASE_URL`, `LLM_EXTRA_BODY` trong `.env` |
+
+## Test
+
+```bash
+.venv/bin/pytest -q
+```

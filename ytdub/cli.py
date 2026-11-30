@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from .pipeline import Options, dub, log
+from .translate import Translator
+
+DEFAULT_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+
+
+def main() -> None:
+    load_dotenv()
+    p = argparse.ArgumentParser(prog="ytdub", description="Thuyết minh video YouTube Anh → Việt")
+    p.add_argument("url")
+    p.add_argument("-o", "--out", type=Path, help="file mp4 đầu ra (mặc định out/<video_id>.vi.mp4)")
+    p.add_argument("--workdir", type=Path, help="thư mục trung gian (mặc định work/<video_id>)")
+    p.add_argument("--voice", default="vi-VN-HoaiMyNeural", help="vi-VN-HoaiMyNeural (nữ) | vi-VN-NamMinhNeural (nam)")
+    p.add_argument("--sps", type=float, default=4.0, help="âm tiết/giây của giọng ở rate +0%%")
+    p.add_argument("--max-rate", type=int, default=35, help="trần tăng tốc edge-tts (%%)")
+    p.add_argument("--until", type=float, help="chỉ làm N giây đầu (thử nhanh)")
+    p.add_argument("--max-height", type=int, default=720)
+    p.add_argument("--orig-volume", type=float, default=1.0, help="âm lượng tiếng gốc (0 = tắt hẳn)")
+    p.add_argument("--voice-volume", type=float, default=1.0)
+    p.add_argument("--no-duck", action="store_true", help="không tự giảm tiếng gốc khi có giọng thuyết minh")
+    p.add_argument("--audio-only", action="store_true", help="chỉ xuất voice.wav + vi.srt, không tải / ghép video")
+    a = p.parse_args()
+
+    api_key = os.getenv("LLM_API_KEY") or os.getenv("DASHSCOPE_API_KEY")
+    if not api_key:
+        sys.exit("Thiếu API key: đặt DASHSCOPE_API_KEY (hoặc LLM_API_KEY) trong .env")
+    extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}')
+
+    from .subs import extract_info  # lấy id để đặt tên thư mục
+
+    log("[subs] đọc thông tin video…")
+    info = extract_info(a.url)
+    vid = info.get("id", "video")
+    workdir = a.workdir or Path("work") / vid
+    out = a.out or Path("out") / f"{vid}.vi.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    translator = Translator(
+        model=os.getenv("LLM_MODEL", "qwen3.8-flash"),
+        base_url=os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL),
+        api_key=api_key,
+        extra_body=json.loads(extra) if extra.strip() else None,
+        cache_dir=Path(os.getenv("LLM_CACHE_DIR", ".cache/llm")),
+        concurrency=int(os.getenv("LLM_CONCURRENCY", "4")),
+    )
+    o = Options(
+        voice=a.voice,
+        sps=a.sps,
+        max_rate=a.max_rate,
+        until=a.until,
+        max_height=a.max_height,
+        orig_volume=a.orig_volume,
+        voice_volume=a.voice_volume,
+        duck=not a.no_duck,
+        video=not a.audio_only,
+    )
+    result = asyncio.run(dub(a.url, out, workdir, translator, o, info))
+    log(f"[xong] {result}  (debug: {workdir}/segments.json, {workdir}/vi.srt)")
+
+
+if __name__ == "__main__":
+    main()
