@@ -12,13 +12,14 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from . import audio, subs
+from . import audio, bilingual, subs
 from .models import Segment
 from .segment import chunk_words, compute_chunk_slots
 from .translate import Translator
@@ -42,6 +43,7 @@ class Options:
     tts: str = "edge"  # edge | omnivoice
     omni_url: str = ""
     omni_token: str = ""
+    subs: bool = True  # đốt phụ đề song ngữ (Việt trên, Anh dưới) vào hình
 
 
 def log(msg: str) -> None:
@@ -237,8 +239,16 @@ async def dub(
     log("[video] tải video…")
     ff = audio.ffmpeg_exe()
     video = await asyncio.to_thread(subs.download_video, url, workdir, o.max_height, ff)
-    log("[video] ghép giọng thuyết minh…")
+    ass = None
+    if o.subs:
+        ass = workdir / "bilingual.ass"
+        shutil.copytree(bilingual.FONTS_DIR, workdir / "fonts", dirs_exist_ok=True)
+        w, h = audio.video_size(video)
+        bilingual.write_ass(segs, ass, w, h, total)
+        log(f"[video] ghép giọng + đốt phụ đề song ngữ ({w}x{h}, mã hoá lại hình)…")
+    else:
+        log("[video] ghép giọng thuyết minh…")
     await asyncio.to_thread(
-        audio.mux, video, voice_wav, out, o.orig_volume, o.voice_volume, o.duck, o.until
+        audio.mux, video, voice_wav, out, o.orig_volume, o.voice_volume, o.duck, o.until, ass
     )
     return out

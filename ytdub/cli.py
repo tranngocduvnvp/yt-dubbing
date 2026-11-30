@@ -32,6 +32,7 @@ def main() -> None:
     p.add_argument("--orig-volume", type=float, default=1.0, help="âm lượng tiếng gốc (0 = tắt hẳn)")
     p.add_argument("--voice-volume", type=float, default=1.0)
     p.add_argument("--no-duck", action="store_true", help="không tự giảm tiếng gốc khi có giọng thuyết minh")
+    p.add_argument("--no-subs", action="store_true", help="không đốt phụ đề song ngữ (nhanh hơn: không mã hoá lại hình)")
     p.add_argument("--audio-only", action="store_true", help="chỉ xuất voice.wav + vi.srt, không tải / ghép video")
     a = p.parse_args()
 
@@ -70,6 +71,7 @@ def main() -> None:
         voice_volume=a.voice_volume,
         duck=not a.no_duck,
         video=not a.audio_only,
+        subs=not a.no_subs,
         tts=a.tts,
         omni_url=omni_url,
         omni_token=os.getenv("OMNIVOICE_TOKEN", ""),

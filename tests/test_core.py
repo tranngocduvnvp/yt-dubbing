@@ -140,3 +140,30 @@ def test_fit_omni_forces_duration_only_when_over_slot(monkeypatch, tmp_path):
     assert segs[1].rate == 25 and abs(segs[1].dur - 3.2) < 0.05
     assert calls[1] == [("lệch", 2.0)] and segs[2].rate == 25  # ước lệch → sinh lại đúng slot
     assert segs[3].dur == 0
+
+
+def test_bilingual_ass_vi_above_en_bold_bigger_no_overlap(tmp_path):
+    from ytdub.bilingual import timings, write_ass
+
+    segs = [
+        Segment(id=0, start=0.0, end=3.0, en="hello {world}", vi="xin chào", dur=3.4, placed_at=0.0),
+        Segment(id=1, start=3.2, end=3.3, en="ok", vi="được", dur=0.4, placed_at=3.5),
+        Segment(id=2, start=9.0, end=10.0, en="bye", vi="", dur=0.0, placed_at=9.0),
+    ]
+    t = timings(segs, total=9.5)
+    assert all(a < b for a, b in t)
+    assert all(t[i][1] <= t[i + 1][0] for i in range(len(t) - 1))  # không câu nào đè câu sau
+    assert t[1][1] - t[1][0] >= 0.8 - 1e-9  # câu ngắn vẫn hiện đủ lâu để đọc
+    assert t[2][1] <= 9.5
+
+    p = tmp_path / "bi.ass"
+    write_ass(segs, p, 1280, 720)
+    ev = [ln for ln in p.read_text("utf-8").splitlines() if ln.startswith("Dialogue:")]
+    assert len(ev) == 3
+    vi_part, en_part = ev[0].split("\\N")
+    assert "\\b1" in vi_part and "xin chào" in vi_part
+    assert "\\b0" in en_part and "hello (world)" in en_part  # { } không lọt vào ASS
+    vi_fs = int(vi_part.split("\\fs")[1].split("\\")[0])
+    en_fs = int(en_part.split("\\fs")[1].split("\\")[0])
+    assert vi_fs > en_fs
+    assert "\\N" not in ev[2] and "bye" in ev[2]  # thiếu bản dịch → chỉ dòng Anh

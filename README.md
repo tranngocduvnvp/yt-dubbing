@@ -19,7 +19,12 @@ Không cần cài ffmpeg: nếu máy không có, tool tự dùng bản ffmpeg t�
 .venv/bin/ytdub URL --until 60                                             # thử 60 giây đầu, rẻ + nhanh
 .venv/bin/ytdub URL --voice vi-VN-NamMinhNeural --orig-volume 0.6
 .venv/bin/ytdub URL --audio-only                                           # chỉ voice.wav + vi.srt
+.venv/bin/ytdub URL --no-subs                                              # không đốt phụ đề song ngữ
 ```
+
+Mặc định video ra có **phụ đề song ngữ đốt vào hình**: tiếng Việt ở trên (trắng, đậm, to hơn), tiếng Anh ở dưới
+(xám nhạt). Font Noto Sans đi kèm trong `ytdub/fonts/` (OFL) nên máy nào cũng đủ dấu. Đốt phụ đề phải mã hoá lại
+hình (x264): video 10 phút 720p thêm ~30 giây. File phụ đề nằm ở `work/<id>/bilingual.ass`.
 
 Trong `work/<VIDEO_ID>/` có `segments.json` (từng câu: en, vi, slot, rate, độ trôi) và `vi.srt` để soi lỗi.
 Chạy lại cùng video không tốn thêm tiền: kết quả LLM cache ở `.cache/llm/`, mp3 edge-tts cache ở `work/<id>/tts_cache/`.

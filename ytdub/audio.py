@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import random
+import re
 import shutil
 import subprocess
 import wave
@@ -21,6 +22,23 @@ def ffmpeg_exe() -> str:
     import imageio_ffmpeg
 
     return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def ffmpeg_with_libass() -> str:
+    """ffmpeg vẽ được phụ đề ASS: ffmpeg hệ thống nếu có filter `ass`, không thì bản tĩnh imageio-ffmpeg (có libass)."""
+    exe = ffmpeg_exe()
+    r = subprocess.run([exe, "-hide_banner", "-filters"], capture_output=True, text=True)
+    if re.search(r"^\s*\S+\s+ass\s", r.stdout, re.M):
+        return exe
+    import imageio_ffmpeg
+
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def video_size(video: Path) -> tuple[int, int]:
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", str(video)], capture_output=True, text=True)
+    m = re.search(r"Video:.*?, (\d{2,5})x(\d{2,5})[ ,\n]", r.stderr)
+    return (int(m.group(1)), int(m.group(2))) if m else (1280, 720)
 
 
 def _alt_text(text: str) -> str:
@@ -98,8 +116,10 @@ def mux(
     voice_volume: float = 1.0,
     duck: bool = True,
     until: float | None = None,
+    ass: Path | None = None,
 ) -> None:
-    """Ghép giọng thuyết minh vào video. duck=True: tiếng gốc tự nhỏ đi khi có giọng thuyết minh (sidechain)."""
+    """Ghép giọng thuyết minh vào video. duck=True: tiếng gốc tự nhỏ đi khi có giọng thuyết minh (sidechain).
+    ass: file phụ đề ASS → đốt vào hình (phải mã hoá lại video); thư mục `fonts/` cạnh file ASS chứa font."""
     pre_v = f"aresample=48000,aformat=channel_layouts=stereo,volume={voice_volume}"
     pre_o = f"aresample=48000,aformat=channel_layouts=stereo,volume={orig_volume}"
     if duck:
@@ -110,8 +130,16 @@ def mux(
         )
     else:
         fc = f"[1:a]{pre_v}[v];[0:a]{pre_o}[o];[o][v]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]"
-    cmd = [ffmpeg_exe(), "-y", "-v", "error", "-i", str(video), "-i", str(voice), "-filter_complex", fc]
-    cmd += ["-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+    video, voice, out = video.resolve(), voice.resolve(), out.resolve()
+    if ass:
+        # chạy trong thư mục của file ASS → tên file / fontsdir tương đối, khỏi escape đường dẫn trong filtergraph
+        fc += f";[0:v]ass=filename={ass.name}:fontsdir=fonts[vo]"
+        venc = ["-map", "[vo]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]
+    else:
+        venc = ["-map", "0:v:0", "-c:v", "copy"]
+    exe = ffmpeg_with_libass() if ass else ffmpeg_exe()
+    cmd = [exe, "-y", "-v", "error", "-i", str(video), "-i", str(voice), "-filter_complex", fc]
+    cmd += [*venc, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
     if until:
         cmd += ["-t", f"{until:.3f}"]
-    subprocess.run([*cmd, str(out)], check=True)
+    subprocess.run([*cmd, str(out)], check=True, cwd=ass.parent if ass else None)
