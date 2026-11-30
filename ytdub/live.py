@@ -4,12 +4,18 @@ Phụ đề YouTube có sẵn cho cả video ngay từ đầu → không cần n
 đang xem. Video được chia cửa sổ ~25 s (cắt ở chỗ hết câu / ngừng lâu); worker xử lý cửa sổ chứa chỗ đang xem trước,
 rồi lần lượt các cửa sổ phía sau trong tầm LOOKAHEAD giây. Extension hỏi /api/state mỗi ~1.5 s (kèm chỗ đang xem),
 tải audio từng câu qua /api/audio và tự phát đúng mốc theo video.currentTime.
+
+Lưu đĩa ở work/<id>/live/: phụ đề gốc (captions.json) + từng cửa sổ đã xong (câu dịch + wav từng câu). Xem lại video
+→ mọi cửa sổ đã lưu có ngay, không gọi yt-dlp / LLM / OmniVoice. Khoá cửa sổ = hash(nội dung phụ đề, giọng, sps,
+max-rate) → đổi giọng hoặc tham số thì làm lại. Cửa sổ phải tạm dùng edge-tts (Colab rớt) không lưu.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
+import json
 import time
 import wave
 from dataclasses import dataclass, field, replace
@@ -20,7 +26,7 @@ import numpy as np
 from aiohttp import web
 
 from . import bilingual, subs
-from .models import Chunk, Segment
+from .models import Chunk, Segment, Word
 from .omnivoice import OmniVoiceError
 from .pipeline import Options, compute_slots, fit_segments, fit_segments_omni, log
 from .segment import SENT_END, chunk_words, compute_chunk_slots
@@ -91,7 +97,8 @@ class LiveVideo:
         self.title = ""
         self.total: float | None = None
         self.windows: list[Window] = []
-        self.audio: dict[str, bytes] = {}
+        self.audio: dict[str, Path] = {}  # id câu → file wav
+        self.cache = workdir / "live"
         self.playhead = 0.0
         self.last_seen = time.time()
         self.wake = asyncio.Event()
@@ -103,13 +110,28 @@ class LiveVideo:
             self.playhead = t
             self.wake.set()
 
+    async def _captions(self) -> tuple[list[Word], str, str]:
+        f = self.cache / "captions.json"
+        if f.exists():
+            c = json.loads(f.read_text("utf-8"))
+        else:
+            info = await asyncio.to_thread(subs.extract_info, f"https://www.youtube.com/watch?v={self.vid}")
+            track_url, kind, lang = subs.pick_track(info)
+            c = {
+                "title": info.get("title") or "",
+                "duration": info.get("duration") or 0,
+                "kind": kind,
+                "lang": lang,
+                "json3": await asyncio.to_thread(subs.download_json3, track_url),
+            }
+            self.cache.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(c, ensure_ascii=False), "utf-8")
+        self.title = c["title"]
+        self.total = float(c["duration"] or 0) or None
+        return subs.parse_json3(c["json3"]), c["kind"], c["lang"]
+
     async def _load(self) -> None:
-        url = f"https://www.youtube.com/watch?v={self.vid}"
-        info = await asyncio.to_thread(subs.extract_info, url)
-        self.title = info.get("title") or ""
-        self.total = float(info.get("duration") or 0) or None
-        track_url, kind, lang = subs.pick_track(info)
-        words = subs.parse_json3(await asyncio.to_thread(subs.download_json3, track_url))
+        words, kind, lang = await self._captions()
         chunks = chunk_words(words)
         compute_chunk_slots(chunks)
         if not chunks:
@@ -118,7 +140,39 @@ class LiveVideo:
         for k, cs in enumerate(groups):
             end = groups[k + 1][0].start if k + 1 < len(groups) else (self.total or cs[-1].end + 2.0)
             self.windows.append(Window(k, cs, cs[0].start, end))
-        log(f"[live] {self.vid} {self.title!r} · phụ đề {kind} ({lang}) · {len(chunks)} mẩu → {len(groups)} cửa sổ")
+        saved = [w for w in self.windows if self._restore(w)]
+        log(f"[live] {self.vid} {self.title!r} · phụ đề {kind} ({lang}) · {len(chunks)} mẩu → {len(groups)} cửa sổ"
+            f" · {len(saved)} cửa sổ đã lưu từ lần trước")
+
+    def _key(self, w: Window) -> str:
+        o = self.o
+        # giọng OmniVoice chọn trên Colab, không biết được khi Colab tắt → khoá chung "omnivoice"
+        voice = "omnivoice" if o.tts == "omnivoice" else o.voice
+        raw = json.dumps([voice, o.sps, o.max_rate, round(w.end, 2), [(c.start, c.end, c.text) for c in w.chunks]])
+        return f"w{w.idx:03d}_" + hashlib.sha1(raw.encode()).hexdigest()[:12]
+
+    def _restore(self, w: Window) -> bool:
+        d = self.cache / self._key(w)
+        meta = d / "segs.json"
+        if not meta.exists():
+            return False
+        segs = []
+        for j in json.loads(meta.read_text("utf-8")):
+            s = Segment(id=j["id"], start=j["start"], end=j["end"], en=j["en"], vi=j["vi"], slot=j["slot"],
+                        rate=j["rate"], dur=j["dur"])
+            if (d / f"{s.id}.wav").exists():
+                self.audio[str(s.id)] = d / f"{s.id}.wav"
+            segs.append(s)
+        self._place(w, segs)
+        w.segs, w.state = segs, "done"
+        return True
+
+    def _place(self, w: Window, segs: list[Segment]) -> None:
+        prev = self.windows[w.idx - 1] if w.idx else None
+        cursor = prev.segs[-1].placed_at + prev.segs[-1].dur + self.o.gap if prev and prev.segs else 0.0
+        for s in segs:
+            s.placed_at = max(s.start, cursor)  # câu trước chưa nói xong → lùi lại (trôi), như bản offline
+            cursor = s.placed_at + s.dur + self.o.gap
 
     def _next_window(self) -> Window | None:
         t = self.playhead
@@ -155,6 +209,7 @@ class LiveVideo:
             segs = await self.translator.translate_chunks(w.chunks, self.o.sps, self.title)
             compute_slots(segs, w.end)
             tts_dir = self.workdir / "tts_cache"
+            fallback = False
             if self.o.tts == "omnivoice":
                 try:
                     await fit_segments_omni(segs, self.translator, self.o, tts_dir)
@@ -163,18 +218,21 @@ class LiveVideo:
                     # Colab ngắt giữa chừng → vẫn có tiếng, đỡ hơn im lặng
                     self.note = f"{str(e) or type(e).__name__} → tạm dùng edge-tts"
                     log(f"[live] {self.note}")
+                    fallback = True
                     await fit_segments(segs, self.translator, replace(self.o, tts="edge"), tts_dir)
             else:
                 await fit_segments(segs, self.translator, self.o, tts_dir)
-            prev = self.windows[w.idx - 1] if w.idx else None
-            cursor = prev.segs[-1].placed_at + prev.segs[-1].dur + self.o.gap if prev and prev.segs else 0.0
+            d = self.cache / self._key(w)
+            d.mkdir(parents=True, exist_ok=True)
             for i, s in enumerate(segs):
                 s.id = w.idx * 1000 + i
-                s.placed_at = max(s.start, cursor)  # câu trước chưa nói xong → lùi lại (trôi), như bản offline
-                cursor = s.placed_at + s.dur + self.o.gap
                 if s.audio is not None and len(s.audio):
-                    self.audio[str(s.id)] = wav_bytes(s.audio, self.o.sr)
+                    (d / f"{s.id}.wav").write_bytes(wav_bytes(s.audio, self.o.sr))
+                    self.audio[str(s.id)] = d / f"{s.id}.wav"
                 s.audio = None
+            if not fallback:  # ghi segs.json sau cùng = đánh dấu cửa sổ lưu trọn
+                (d / "segs.json").write_text(json.dumps([s.to_json() for s in segs], ensure_ascii=False), "utf-8")
+            self._place(w, segs)
             w.segs, w.state = segs, "done"
             log(f"[live] {self.vid} cửa sổ {w.idx + 1}/{len(self.windows)} ({w.start:.0f}–{w.end:.0f}s,"
                 f" {len(segs)} câu) xong sau {time.time() - t0:.1f}s · đang xem {self.playhead:.0f}s")
@@ -243,10 +301,10 @@ def make_app(translator: Translator, o: Options, workroot: Path) -> web.Applicat
 
     async def audio(request: web.Request) -> web.Response:
         v = get(request.query.get("v", ""))
-        data = v.audio.get(request.query.get("id", ""))
-        if data is None:
+        f = v.audio.get(request.query.get("id", ""))
+        if f is None or not f.exists():
             raise web.HTTPNotFound()
-        return web.Response(body=data, content_type="audio/wav")
+        return web.Response(body=f.read_bytes(), content_type="audio/wav")
 
     app = web.Application(middlewares=[guard])
     app.router.add_get("/api/health", health)

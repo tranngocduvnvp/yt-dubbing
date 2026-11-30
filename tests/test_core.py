@@ -203,3 +203,48 @@ def test_live_server_rejects_web_origin():
             return ok.status, bad.status, vid.status
 
     assert asyncio.run(run()) == (200, 403, 400)
+
+
+def test_live_rewatch_restores_from_disk_without_llm_or_tts(tmp_path, monkeypatch):
+    import asyncio
+
+    from ytdub import live
+    from ytdub.pipeline import Options
+
+    words = [Word(i * 0.5, f"w{i}" + ("." if i % 8 == 7 else "")) for i in range(160)]  # 80 s
+    calls = {"llm": 0, "tts": 0}
+
+    async def fake_captions(self):
+        self.title, self.total = "t", 80.0
+        return words, "auto", "en"
+
+    class FakeTranslator:
+        async def translate_chunks(self, chunks, sps, title):
+            calls["llm"] += 1
+            return [Segment(id=i, start=c.start, end=c.end, en=c.text, vi="xin chào " + c.text)
+                    for i, c in enumerate(chunks)]
+
+    async def fake_fit(segs, translator, o, tts_dir):
+        calls["tts"] += 1
+        for s in segs:
+            s.audio, s.dur = np.full(2400, 0.1, np.float32), 0.1
+
+    monkeypatch.setattr(live.LiveVideo, "_captions", fake_captions)
+    monkeypatch.setattr(live, "fit_segments", fake_fit)
+
+    async def watch():
+        v = live.LiveVideo("abc", FakeTranslator(), Options(tts="edge"), tmp_path)
+        for _ in range(200):
+            if v.windows and all(w.state == "done" for w in v.windows):
+                break
+            await asyncio.sleep(0.01)
+        st = v.state()
+        v.task.cancel()
+        return st
+
+    first = asyncio.run(watch())
+    used = dict(calls)
+    assert used["llm"] > 0 and all(w["state"] == "done" for w in first["windows"])
+    second = asyncio.run(watch())
+    assert calls == used  # xem lại: không gọi LLM / TTS lần nào
+    assert second["segments"] == first["segments"]

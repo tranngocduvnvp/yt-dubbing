@@ -83,7 +83,13 @@ Cách chạy: phụ đề YouTube có sẵn cho cả video → chia cửa sổ ~
 đang xem trước rồi các cửa sổ phía sau. Extension hỏi trạng thái mỗi 1.5 s, tải trước audio từng câu, phát đúng mốc
 theo `video.currentTime` (dừng / tua / đổi tốc độ đều theo video); câu chưa có giọng → tạm dừng video tối đa 45 s.
 Tua xa → cửa sổ ở chỗ mới được ưu tiên, chờ thêm vài giây. Quảng cáo → tạm ngưng. OmniVoice rớt giữa chừng → tự
-chuyển edge-tts, nhãn báo trên video. Đo trên máy (RTX 5060 Ti): chờ lần đầu ~6 s, video đã xem ~3 s.
+chuyển edge-tts, nhãn báo trên video. Đo trên máy (RTX 5060 Ti): chờ lần đầu ~6 s.
+
+**Xem lại không tốn gì:** mỗi đoạn làm xong được lưu ở `work/<id>/live/` (phụ đề gốc, câu dịch, wav từng câu; ~1.5 MB
+mỗi phút video). Mở lại video → phần đã xem có ngay (~0.3 s), không gọi yt-dlp, LLM hay OmniVoice — Colab tắt
+cũng xem được; chỉ đoạn chưa xem mới cần Colab. Đổi `--voice`, `--sps`, `--max-rate` → làm lại. Đổi giọng OmniVoice
+trên Colab thì server không biết → xoá `work/<id>/live/` của video muốn làm lại. Đoạn phải tạm dùng edge-tts vì Colab
+rớt thì không lưu (lần sau làm lại bằng OmniVoice).
 
 ## Tinh chỉnh
 
