@@ -103,3 +103,40 @@ def test_fit_one_failed_sentence_does_not_kill_run(monkeypatch, tmp_path):
     asyncio.run(fit_segments(segs, None, Options(), tmp_path))
     assert segs[0].dur > 0 and not segs[0].tts_failed
     assert segs[1].tts_failed and segs[1].dur == 0
+
+
+def test_fit_omni_forces_duration_only_when_over_slot(monkeypatch, tmp_path):
+    import asyncio
+
+    import ytdub.omnivoice as ov
+    from ytdub.pipeline import Options, fit_segments_omni
+
+    sr = 100
+    calls = []
+
+    class FakeEngine:
+        def __init__(self, *a, **k):
+            self.voice_id = "v"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *e):
+            pass
+
+        async def estimate(self, texts):
+            return [{"ngắn": 1.0, "dài": 4.0, "lệch": 1.0}[t] for t in texts]
+
+        async def synth(self, items):
+            calls.append(items)
+            real = {"ngắn": 1.0, "dài": 4.0, "lệch": 2.5}  # "lệch": ước 1 s nhưng đọc thật 2.5 s
+            return [np.ones(int((d if d else real[t]) * sr), np.float32) * 0.5 for t, d in items]
+
+    monkeypatch.setattr(ov, "OmniVoiceTTS", FakeEngine)
+    segs = [Segment(0, 0, 1, "a", "ngắn", slot=2.0), Segment(1, 2, 3, "b", "dài", slot=3.2),
+            Segment(2, 6, 7, "c", "lệch", slot=2.0), Segment(3, 9, 9.5, "d", "", slot=1.0)]
+    asyncio.run(fit_segments_omni(segs, None, Options(sr=sr, max_rate=35), tmp_path))
+    assert calls[0] == [("ngắn", None), ("dài", 3.2), ("lệch", None)]  # chỉ câu tràn slot bị ép
+    assert segs[1].rate == 25 and abs(segs[1].dur - 3.2) < 0.05
+    assert calls[1] == [("lệch", 2.0)] and segs[2].rate == 25  # ước lệch → sinh lại đúng slot
+    assert segs[3].dur == 0

@@ -39,6 +39,9 @@ class Options:
     voice_volume: float = 1.0
     duck: bool = True
     video: bool = True
+    tts: str = "edge"  # edge | omnivoice
+    omni_url: str = ""
+    omni_token: str = ""
 
 
 def log(msg: str) -> None:
@@ -95,6 +98,56 @@ async def fit_segments(segs: list[Segment], translator: Translator | None, o: Op
             break
         log(f"[fit] {len(over)} câu còn dài hơn slot → tăng tốc edge-tts")
         await asyncio.gather(*(render(s, next_rate(s, o.max_rate)) for s in over))
+
+
+async def fit_segments_omni(segs: list[Segment], translator: Translator | None, o: Options, tts_dir: Path) -> None:
+    """OmniVoice ép được đúng độ dài câu (duration) → khớp slot ngay lần sinh đầu, không cần đọc thử.
+
+    1. Hỏi server độ dài đọc tự nhiên của từng câu (không tốn GPU).
+    2. Câu dài hơn slot quá shorten_ratio → LLM rút gọn trước khi sinh.
+    3. Câu vừa slot → đọc tự nhiên; câu dài hơn → ép duration = slot (tối đa nhanh hơn max_rate %).
+    4. Ước lượng lệch (câu đọc tự nhiên vẫn tràn slot) → sinh lại một lần với duration ép.
+    """
+    from .omnivoice import OmniVoiceTTS
+
+    def target(s: Segment, natural: float) -> float | None:
+        if natural <= s.slot:
+            return None
+        t = max(s.slot, natural / (1 + o.max_rate / 100))
+        s.rate = round((natural / t - 1) * 100)
+        return t
+
+    async with OmniVoiceTTS(o.omni_url, o.omni_token, tts_dir, o.sr) as eng:
+        live = [s for s in segs if s.vi.strip()]
+        for s in segs:
+            if not s.vi.strip():
+                s.audio, s.dur = np.zeros(0, np.float32), 0.0
+        est = dict(zip((s.id for s in live), await eng.estimate([s.vi for s in live]), strict=True))
+        log(f"[tts] omnivoice (giọng {eng.voice_id}) · {len(live)} câu")
+
+        long = [s for s in live if est[s.id] and est[s.id] > s.slot * o.shorten_ratio]
+        if long and translator:
+            log(f"[fit] {len(long)} câu dài hơn slot > {o.shorten_ratio}x → nhờ LLM rút gọn")
+            await translator.shorten(long, o.sps)
+            redo = [s for s in long if s.shortened]
+            est.update(zip((s.id for s in redo), await eng.estimate([s.vi for s in redo]), strict=True))
+
+        for s in live:
+            s.rate = 0
+        durs = [target(s, est[s.id]) if est[s.id] else None for s in live]
+        log(f"[fit] {sum(d is not None for d in durs)} câu ép độ dài cho vừa slot")
+        for s, x in zip(live, await eng.synth([(s.vi, d) for s, d in zip(live, durs, strict=True)]), strict=True):
+            s.audio = audio.trim_silence(x, o.sr)
+            s.dur = len(s.audio) / o.sr
+
+        over = [s for s in live if s.dur > s.slot + 0.05 and s.rate < o.max_rate]
+        if over:
+            log(f"[fit] {len(over)} câu ước lượng lệch, còn tràn slot → sinh lại với độ dài ép")
+            natural = {s.id: s.dur * (1 + s.rate / 100) for s in over}
+            redo = [(s.vi, target(s, natural[s.id])) for s in over]
+            for s, x in zip(over, await eng.synth(redo), strict=True):
+                s.audio = audio.trim_silence(x, o.sr)
+                s.dur = len(s.audio) / o.sr
 
 
 def place(segs: list[Segment], total: float | None, sr: int, gap: float = 0.08) -> np.ndarray:
@@ -165,7 +218,8 @@ async def dub(
     compute_slots(segs, total)
     log(f"[llm] {len(segs)} câu")
 
-    await fit_segments(segs, translator, o, workdir / "tts_cache")
+    fit = fit_segments_omni if o.tts == "omnivoice" else fit_segments
+    await fit(segs, translator, o, workdir / "tts_cache")
     track = place(segs, total, o.sr, o.gap)
     voice_wav = workdir / "voice.wav"
     audio.write_wav(voice_wav, track, o.sr)

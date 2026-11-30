@@ -41,6 +41,21 @@ Chạy lại cùng video không tốn thêm tiền: kết quả LLM cache ở `.
    kéo về đúng mốc.
 7. **Trộn**: ffmpeg `sidechaincompress` — tiếng gốc tự nhỏ khi có giọng thuyết minh, giữ nhạc nền lúc không nói.
 
+## Giọng OmniVoice (mượt hơn, chạy trên GPU Google Colab)
+
+1. Mở [colab.research.google.com](https://colab.research.google.com) → *File → Upload notebook* → chọn
+   `colab/omnivoice_colab.ipynb`.
+2. *Runtime → Change runtime type → T4 GPU*, chọn giọng ở ô *Cấu hình*, rồi *Runtime → Run all*.
+3. Ô cuối in ra `TTS_ENGINE=omnivoice`, `OMNIVOICE_URL=…`, `OMNIVOICE_TOKEN=…` → dán vào `.env`.
+4. Chạy như cũ: `.venv/bin/ytdub URL` (hoặc thêm `--tts omnivoice` nếu không đặt `TTS_ENGINE`).
+
+Khác edge-tts ở bước khớp: server trả trước độ dài đọc tự nhiên của từng câu (không tốn GPU) → câu tràn slot được
+rút gọn bằng LLM rồi **ép đúng độ dài** (`duration` của OmniVoice, tối đa nhanh hơn `--max-rate` %) ngay lần sinh
+đầu; câu vừa slot đọc tự nhiên. Audio cache ở `work/<id>/tts_cache/` theo giọng + câu.
+Đo trên RTX 5060 Ti: video 10 phút (104 câu) sinh giọng ~2 phút, model chiếm ~6.3 GB VRAM; T4 chậm hơn.
+Colab ngắt / sai token → ytdub báo một dòng `[lỗi] …`, Run all lại notebook rồi dán URL mới.
+Sửa server (`colab/omnivoice_server.py`) xong thì `python colab/build_notebook.py` để cập nhật notebook.
+
 ## Tinh chỉnh
 
 | Triệu chứng (xem log `[fit]` / segments.json) | Chỉnh |

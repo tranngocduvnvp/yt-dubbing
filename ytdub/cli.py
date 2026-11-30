@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .omnivoice import OmniVoiceError
 from .pipeline import Options, dub, log
 from .translate import Translator
 
@@ -21,7 +22,9 @@ def main() -> None:
     p.add_argument("url")
     p.add_argument("-o", "--out", type=Path, help="file mp4 đầu ra (mặc định out/<video_id>.vi.mp4)")
     p.add_argument("--workdir", type=Path, help="thư mục trung gian (mặc định work/<video_id>)")
-    p.add_argument("--voice", default="vi-VN-HoaiMyNeural", help="vi-VN-HoaiMyNeural (nữ) | vi-VN-NamMinhNeural (nam)")
+    p.add_argument("--tts", choices=["edge", "omnivoice"], default=os.getenv("TTS_ENGINE", "edge"),
+                   help="edge = edge-tts miễn phí; omnivoice = server OmniVoice (Colab GPU, OMNIVOICE_URL)")
+    p.add_argument("--voice", default="vi-VN-HoaiMyNeural", help="(edge) vi-VN-HoaiMyNeural (nữ) | vi-VN-NamMinhNeural (nam)")
     p.add_argument("--sps", type=float, default=4.0, help="âm tiết/giây của giọng ở rate +0%%")
     p.add_argument("--max-rate", type=int, default=35, help="trần tăng tốc edge-tts (%%)")
     p.add_argument("--until", type=float, help="chỉ làm N giây đầu (thử nhanh)")
@@ -36,6 +39,9 @@ def main() -> None:
     if not api_key:
         sys.exit("Thiếu API key: đặt DASHSCOPE_API_KEY (hoặc LLM_API_KEY) trong .env")
     extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}')
+    omni_url = os.getenv("OMNIVOICE_URL", "")
+    if a.tts == "omnivoice" and not omni_url:
+        sys.exit("Thiếu OMNIVOICE_URL: chạy notebook colab/omnivoice_colab.ipynb rồi dán URL + token nó in ra vào .env")
 
     from .subs import extract_info  # lấy id để đặt tên thư mục
 
@@ -64,8 +70,14 @@ def main() -> None:
         voice_volume=a.voice_volume,
         duck=not a.no_duck,
         video=not a.audio_only,
+        tts=a.tts,
+        omni_url=omni_url,
+        omni_token=os.getenv("OMNIVOICE_TOKEN", ""),
     )
-    result = asyncio.run(dub(a.url, out, workdir, translator, o, info))
+    try:
+        result = asyncio.run(dub(a.url, out, workdir, translator, o, info))
+    except OmniVoiceError as e:
+        sys.exit(f"[lỗi] {e}")
     log(f"[xong] {result}  (debug: {workdir}/segments.json, {workdir}/vi.srt)")
 
 
