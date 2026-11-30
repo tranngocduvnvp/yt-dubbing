@@ -1,0 +1,260 @@
+"""Thuyết minh trực tiếp khi xem trên youtube.com: server cục bộ cho extension Chrome (`ytdub serve`).
+
+Phụ đề YouTube có sẵn cho cả video ngay từ đầu → không cần nghe trực tiếp, chỉ cần dịch + sinh giọng ĐI TRƯỚC chỗ
+đang xem. Video được chia cửa sổ ~25 s (cắt ở chỗ hết câu / ngừng lâu); worker xử lý cửa sổ chứa chỗ đang xem trước,
+rồi lần lượt các cửa sổ phía sau trong tầm LOOKAHEAD giây. Extension hỏi /api/state mỗi ~1.5 s (kèm chỗ đang xem),
+tải audio từng câu qua /api/audio và tự phát đúng mốc theo video.currentTime.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import time
+import wave
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import aiohttp
+import numpy as np
+from aiohttp import web
+
+from . import bilingual, subs
+from .models import Chunk, Segment
+from .omnivoice import OmniVoiceError
+from .pipeline import Options, compute_slots, fit_segments, fit_segments_omni, log
+from .segment import SENT_END, chunk_words, compute_chunk_slots
+from .translate import Translator
+
+LOOKAHEAD = 120.0  # xử lý trước tối đa bao nhiêu giây so với chỗ đang xem
+IDLE_DROP = 15 * 60  # bỏ video khỏi bộ nhớ sau 15 phút không ai hỏi
+
+
+def make_windows(chunks: list[Chunk], target: float = 25.0, lo: float = 15.0, hi: float = 35.0) -> list[list[Chunk]]:
+    """Chia chunk thành cửa sổ ~target giây; cắt ở chỗ hết câu, không có thì ở khoảng ngừng dài nhất trong [lo, hi].
+    Cửa sổ đầu ngắn bằng nửa (~12 s) để xem từ đầu video chờ warmup ít hơn."""
+    out: list[list[Chunk]] = []
+    i = 0
+    while i < len(chunks):
+        scale = 0.5 if not out else 1.0
+        tg, lo_, hi_ = target * scale, lo * scale, hi * scale
+        t0 = chunks[i].start
+        if chunks[-1].start - t0 <= hi_:
+            out.append(chunks[i:])
+            break
+        cands = [k for k in range(i + 1, len(chunks)) if lo_ <= chunks[k].start - t0 <= hi_]
+        if not cands:  # chunk thưa (nhạc dài) → cắt ở chunk đầu tiên vượt lo
+            cands = [next(k for k in range(i + 1, len(chunks)) if chunks[k].start - t0 > lo_)]
+        cut = max(
+            cands,
+            key=lambda k: (
+                SENT_END.search(chunks[k - 1].text) is not None,
+                chunks[k].start - chunks[k - 1].end,
+                -abs(chunks[k].start - t0 - tg),
+            ),
+        )
+        out.append(chunks[i:cut])
+        i = cut
+    return out
+
+
+def wav_bytes(x: np.ndarray, sr: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
+    return buf.getvalue()
+
+
+@dataclass
+class Window:
+    idx: int
+    chunks: list[Chunk]
+    start: float  # mốc chunk đầu
+    end: float  # mốc bắt đầu cửa sổ sau (hoặc hết video)
+    state: str = "pending"  # pending | running | done | error
+    error: str = ""
+    segs: list[Segment] = field(default_factory=list)
+
+
+class LiveVideo:
+    def __init__(self, vid: str, translator: Translator, o: Options, workdir: Path):
+        self.vid = vid
+        self.translator = translator
+        self.o = o
+        self.workdir = workdir
+        self.status = "loading"  # loading | ready | error
+        self.error = ""
+        self.note = ""  # vd "OmniVoice không gọi được → tạm dùng edge-tts"
+        self.title = ""
+        self.total: float | None = None
+        self.windows: list[Window] = []
+        self.audio: dict[str, bytes] = {}
+        self.playhead = 0.0
+        self.last_seen = time.time()
+        self.wake = asyncio.Event()
+        self.task = asyncio.create_task(self._run())
+
+    def touch(self, t: float | None) -> None:
+        self.last_seen = time.time()
+        if t is not None and abs(t - self.playhead) > 0.5:
+            self.playhead = t
+            self.wake.set()
+
+    async def _load(self) -> None:
+        url = f"https://www.youtube.com/watch?v={self.vid}"
+        info = await asyncio.to_thread(subs.extract_info, url)
+        self.title = info.get("title") or ""
+        self.total = float(info.get("duration") or 0) or None
+        track_url, kind, lang = subs.pick_track(info)
+        words = subs.parse_json3(await asyncio.to_thread(subs.download_json3, track_url))
+        chunks = chunk_words(words)
+        compute_chunk_slots(chunks)
+        if not chunks:
+            raise RuntimeError("Video không có phụ đề tiếng Anh")
+        groups = make_windows(chunks)
+        for k, cs in enumerate(groups):
+            end = groups[k + 1][0].start if k + 1 < len(groups) else (self.total or cs[-1].end + 2.0)
+            self.windows.append(Window(k, cs, cs[0].start, end))
+        log(f"[live] {self.vid} {self.title!r} · phụ đề {kind} ({lang}) · {len(chunks)} mẩu → {len(groups)} cửa sổ")
+
+    def _next_window(self) -> Window | None:
+        t = self.playhead
+        todo = [w for w in self.windows if w.state == "pending" and w.end > t - 1 and w.start < t + LOOKAHEAD]
+        return min(todo, key=lambda w: w.start) if todo else None
+
+    async def _run(self) -> None:
+        try:
+            await self._load()
+            self.status = "ready"
+        except Exception as e:
+            self.status, self.error = "error", _short(e)
+            log(f"[live] {self.vid} lỗi: {self.error}")
+            return
+        # 2 worker: dịch (LLM) cửa sổ sau chạy chồng lúc sinh giọng cửa sổ trước → đi trước chỗ đang xem xa hơn
+        await asyncio.gather(self._worker(), self._worker())
+
+    async def _worker(self) -> None:
+        while time.time() - self.last_seen < IDLE_DROP:
+            w = self._next_window()
+            if w is None:
+                self.wake.clear()
+                try:
+                    await asyncio.wait_for(self.wake.wait(), 2.0)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            await self._process(w)
+
+    async def _process(self, w: Window) -> None:
+        w.state = "running"
+        t0 = time.time()
+        try:
+            segs = await self.translator.translate_chunks(w.chunks, self.o.sps, self.title)
+            compute_slots(segs, w.end)
+            tts_dir = self.workdir / "tts_cache"
+            if self.o.tts == "omnivoice":
+                try:
+                    await fit_segments_omni(segs, self.translator, self.o, tts_dir)
+                    self.note = ""
+                except (OmniVoiceError, aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    # Colab ngắt giữa chừng → vẫn có tiếng, đỡ hơn im lặng
+                    self.note = f"{str(e) or type(e).__name__} → tạm dùng edge-tts"
+                    log(f"[live] {self.note}")
+                    await fit_segments(segs, self.translator, replace(self.o, tts="edge"), tts_dir)
+            else:
+                await fit_segments(segs, self.translator, self.o, tts_dir)
+            prev = self.windows[w.idx - 1] if w.idx else None
+            cursor = prev.segs[-1].placed_at + prev.segs[-1].dur + self.o.gap if prev and prev.segs else 0.0
+            for i, s in enumerate(segs):
+                s.id = w.idx * 1000 + i
+                s.placed_at = max(s.start, cursor)  # câu trước chưa nói xong → lùi lại (trôi), như bản offline
+                cursor = s.placed_at + s.dur + self.o.gap
+                if s.audio is not None and len(s.audio):
+                    self.audio[str(s.id)] = wav_bytes(s.audio, self.o.sr)
+                s.audio = None
+            w.segs, w.state = segs, "done"
+            log(f"[live] {self.vid} cửa sổ {w.idx + 1}/{len(self.windows)} ({w.start:.0f}–{w.end:.0f}s,"
+                f" {len(segs)} câu) xong sau {time.time() - t0:.1f}s · đang xem {self.playhead:.0f}s")
+        except Exception as e:
+            w.state, w.error = "error", _short(e)
+            log(f"[live] {self.vid} cửa sổ {w.idx} lỗi: {w.error}")
+
+    def state(self) -> dict:
+        segs = [s for w in self.windows for s in w.segs]
+        shows = bilingual.timings(segs, self.total) if segs else []
+        return {
+            "status": self.status,
+            "error": self.error,
+            "note": self.note,
+            "title": self.title,
+            "tts": self.o.tts,
+            "windows": [{"start": w.start, "end": w.end, "state": w.state, "error": w.error} for w in self.windows],
+            "segments": [
+                {
+                    "id": str(s.id),
+                    "start": round(s.start, 3),
+                    "at": round(s.placed_at, 3),
+                    "dur": round(s.dur, 3),
+                    "show": [round(a, 3), round(b, 3)],
+                    "vi": s.vi,
+                    "en": s.en,
+                    "audio": str(s.id) in self.audio,
+                }
+                for s, (a, b) in zip(segs, shows, strict=True)
+            ],
+        }
+
+
+def _short(e: Exception) -> str:
+    return f"{type(e).__name__}: {e}"[:300]
+
+
+def make_app(translator: Translator, o: Options, workroot: Path) -> web.Application:
+    videos: dict[str, LiveVideo] = {}
+
+    @web.middleware
+    async def guard(request: web.Request, handler):
+        # chỉ extension (Origin chrome-extension://) hoặc công cụ cục bộ (không Origin) — trang web lạ không gọi được
+        origin = request.headers.get("Origin", "")
+        if origin and not origin.startswith("chrome-extension://"):
+            raise web.HTTPForbidden(text="origin")
+        return await handler(request)
+
+    def get(vid: str) -> LiveVideo:
+        if not vid or len(vid) > 20 or not vid.replace("-", "").replace("_", "").isalnum():
+            raise web.HTTPBadRequest(text="video id")
+        for k in [k for k, v in videos.items() if time.time() - v.last_seen > IDLE_DROP]:
+            videos.pop(k).task.cancel()
+        if vid not in videos:
+            videos[vid] = LiveVideo(vid, translator, o, workroot / vid)
+        return videos[vid]
+
+    async def health(_: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "tts": o.tts})
+
+    async def state(request: web.Request) -> web.Response:
+        v = get(request.query.get("v", ""))
+        t = request.query.get("t")
+        v.touch(float(t) if t else None)
+        return web.json_response(v.state())
+
+    async def audio(request: web.Request) -> web.Response:
+        v = get(request.query.get("v", ""))
+        data = v.audio.get(request.query.get("id", ""))
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=data, content_type="audio/wav")
+
+    app = web.Application(middlewares=[guard])
+    app.router.add_get("/api/health", health)
+    app.router.add_get("/api/state", state)
+    app.router.add_get("/api/audio", audio)
+    return app
+
+
+def serve(translator: Translator, o: Options, host: str = "127.0.0.1", port: int = 8777) -> None:
+    log(f"[live] ytdub serve ở http://{host}:{port} · giọng {o.tts} · mở YouTube trên Chrome (đã cài extension)")
+    web.run_app(make_app(translator, o, Path("work")), host=host, port=port, print=None)

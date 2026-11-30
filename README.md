@@ -61,6 +61,30 @@ rút gọn bằng LLM rồi **ép đúng độ dài** (`duration` của OmniVoic
 Colab ngắt / sai token → ytdub báo một dòng `[lỗi] …`, Run all lại notebook rồi dán URL mới.
 Sửa server (`colab/omnivoice_server.py`) xong thì `python colab/build_notebook.py` để cập nhật notebook.
 
+## Thuyết minh trực tiếp trên YouTube (extension Chrome)
+
+Không cần tải video: mở youtube.com như bình thường, giọng Việt + phụ đề song ngữ phát kèm video.
+
+1. Bật server OmniVoice trên Colab như mục trên (`.env` có `OMNIVOICE_URL`, `OMNIVOICE_TOKEN`).
+2. Chạy server cục bộ, để terminal mở suốt lúc xem:
+   ```bash
+   .venv/bin/ytdub serve            # http://127.0.0.1:8777 · mặc định giọng OmniVoice nếu .env có OMNIVOICE_URL
+   .venv/bin/ytdub serve --tts edge # không có Colab
+   ```
+3. Cài extension (một lần): Chrome → `chrome://extensions` → bật *Developer mode* → *Load unpacked* → chọn thư mục
+   `extension/` của repo. Ghim icon ytdub lên thanh công cụ.
+4. Mở một video YouTube có phụ đề tiếng Anh (tự động cũng được). Lần đầu video dừng vài giây (nhãn ⏳ góc trái) rồi
+   tự chạy tiếp; từ đó server dịch + sinh giọng đi trước chỗ đang xem (~2 phút).
+
+Popup của extension: bật / tắt thuyết minh, bật / tắt phụ đề, mức nhỏ tiếng gốc khi có giọng Việt, âm lượng giọng.
+Server chỉ nhận request từ extension (Origin `chrome-extension://`) hoặc công cụ trên máy, trang web lạ bị chặn 403.
+
+Cách chạy: phụ đề YouTube có sẵn cho cả video → chia cửa sổ ~25 s (cửa sổ đầu ~12 s), 2 worker xử lý cửa sổ chứa chỗ
+đang xem trước rồi các cửa sổ phía sau. Extension hỏi trạng thái mỗi 1.5 s, tải trước audio từng câu, phát đúng mốc
+theo `video.currentTime` (dừng / tua / đổi tốc độ đều theo video); câu chưa có giọng → tạm dừng video tối đa 45 s.
+Tua xa → cửa sổ ở chỗ mới được ưu tiên, chờ thêm vài giây. Quảng cáo → tạm ngưng. OmniVoice rớt giữa chừng → tự
+chuyển edge-tts, nhãn báo trên video. Đo trên máy (RTX 5060 Ti): chờ lần đầu ~6 s, video đã xem ~3 s.
+
 ## Tinh chỉnh
 
 | Triệu chứng (xem log `[fit]` / segments.json) | Chỉnh |

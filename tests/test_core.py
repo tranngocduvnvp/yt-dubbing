@@ -167,3 +167,39 @@ def test_bilingual_ass_vi_above_en_bold_bigger_no_overlap(tmp_path):
     en_fs = int(en_part.split("\\fs")[1].split("\\")[0])
     assert vi_fs > en_fs
     assert "\\N" not in ev[2] and "bye" in ev[2]  # thiếu bản dịch → chỉ dòng Anh
+
+
+def test_live_windows_cover_all_first_shorter_cut_at_sentence_end():
+    from ytdub.live import make_windows
+
+    chunks, t = [], 0.0
+    for i in range(60):  # 60 mẩu × 2 s, cứ 4 mẩu có một dấu chấm hết câu
+        chunks.append(Chunk(id=i, start=t, end=t + 1.8, text=f"word {i}" + ("." if i % 4 == 3 else "")))
+        t += 2.0
+    ws = make_windows(chunks)
+    assert [c.id for w in ws for c in w] == list(range(60))  # đủ, đúng thứ tự, không trùng
+    first = ws[0][-1].end - ws[0][0].start
+    assert 6 <= first <= 18  # cửa sổ đầu ~12 s → xem từ đầu chờ warmup ít
+    for w in ws[1:-1]:
+        assert 15 <= w[-1].end - w[0].start <= 36
+    for w in ws[:-1]:
+        assert w[-1].text.endswith(".")  # cắt ở chỗ hết câu
+
+
+def test_live_server_rejects_web_origin():
+    import asyncio
+    from pathlib import Path
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ytdub.live import make_app
+    from ytdub.pipeline import Options
+
+    async def run():
+        async with TestClient(TestServer(make_app(None, Options(), Path("work")))) as c:
+            ok = await c.get("/api/health", headers={"Origin": "chrome-extension://abc"})
+            bad = await c.get("/api/health", headers={"Origin": "https://evil.example"})
+            vid = await c.get("/api/state?v=../../etc")
+            return ok.status, bad.status, vid.status
+
+    assert asyncio.run(run()) == (200, 403, 400)

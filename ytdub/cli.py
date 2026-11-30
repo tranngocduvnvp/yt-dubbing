@@ -16,9 +16,48 @@ from .translate import Translator
 DEFAULT_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 
 
+def make_translator() -> Translator:
+    api_key = os.getenv("LLM_API_KEY") or os.getenv("DASHSCOPE_API_KEY")
+    if not api_key:
+        sys.exit("Thiếu API key: đặt DASHSCOPE_API_KEY (hoặc LLM_API_KEY) trong .env")
+    extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}')
+    return Translator(
+        model=os.getenv("LLM_MODEL", "qwen3.8-flash"),
+        base_url=os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL),
+        api_key=api_key,
+        extra_body=json.loads(extra) if extra.strip() else None,
+        cache_dir=Path(os.getenv("LLM_CACHE_DIR", ".cache/llm")),
+        concurrency=int(os.getenv("LLM_CONCURRENCY", "4")),
+    )
+
+
+def serve_main(argv: list[str]) -> None:
+    """ytdub serve — server cục bộ cho extension Chrome (thuyết minh trực tiếp khi xem YouTube)."""
+    from .live import serve
+
+    omni_url = os.getenv("OMNIVOICE_URL", "")
+    p = argparse.ArgumentParser(prog="ytdub serve", description="Thuyết minh trực tiếp trên youtube.com (extension)")
+    p.add_argument("--tts", choices=["edge", "omnivoice"], default="omnivoice" if omni_url else "edge",
+                   help="mặc định omnivoice nếu .env có OMNIVOICE_URL, không thì edge")
+    p.add_argument("--voice", default="vi-VN-HoaiMyNeural", help="(edge) giọng edge-tts")
+    p.add_argument("--sps", type=float, default=4.0)
+    p.add_argument("--max-rate", type=int, default=35)
+    p.add_argument("--port", type=int, default=8777)
+    a = p.parse_args(argv)
+    if a.tts == "omnivoice" and not omni_url:
+        sys.exit("Thiếu OMNIVOICE_URL: chạy notebook colab/omnivoice_colab.ipynb rồi dán URL + token nó in ra vào .env")
+    o = Options(voice=a.voice, sps=a.sps, max_rate=a.max_rate, tts=a.tts, omni_url=omni_url,
+                omni_token=os.getenv("OMNIVOICE_TOKEN", ""))
+    serve(make_translator(), o, port=a.port)
+
+
 def main() -> None:
     load_dotenv()
-    p = argparse.ArgumentParser(prog="ytdub", description="Thuyết minh video YouTube Anh → Việt")
+    if sys.argv[1:2] == ["serve"]:
+        serve_main(sys.argv[2:])
+        return
+    p = argparse.ArgumentParser(prog="ytdub", description="Thuyết minh video YouTube Anh → Việt (ytdub serve: "
+                                "thuyết minh trực tiếp trên youtube.com qua extension Chrome)")
     p.add_argument("url")
     p.add_argument("-o", "--out", type=Path, help="file mp4 đầu ra (mặc định out/<video_id>.vi.mp4)")
     p.add_argument("--workdir", type=Path, help="thư mục trung gian (mặc định work/<video_id>)")
@@ -36,10 +75,6 @@ def main() -> None:
     p.add_argument("--audio-only", action="store_true", help="chỉ xuất voice.wav + vi.srt, không tải / ghép video")
     a = p.parse_args()
 
-    api_key = os.getenv("LLM_API_KEY") or os.getenv("DASHSCOPE_API_KEY")
-    if not api_key:
-        sys.exit("Thiếu API key: đặt DASHSCOPE_API_KEY (hoặc LLM_API_KEY) trong .env")
-    extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}')
     omni_url = os.getenv("OMNIVOICE_URL", "")
     if a.tts == "omnivoice" and not omni_url:
         sys.exit("Thiếu OMNIVOICE_URL: chạy notebook colab/omnivoice_colab.ipynb rồi dán URL + token nó in ra vào .env")
@@ -53,14 +88,7 @@ def main() -> None:
     out = a.out or Path("out") / f"{vid}.vi.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    translator = Translator(
-        model=os.getenv("LLM_MODEL", "qwen3.8-flash"),
-        base_url=os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL),
-        api_key=api_key,
-        extra_body=json.loads(extra) if extra.strip() else None,
-        cache_dir=Path(os.getenv("LLM_CACHE_DIR", ".cache/llm")),
-        concurrency=int(os.getenv("LLM_CONCURRENCY", "4")),
-    )
+    translator = make_translator()
     o = Options(
         voice=a.voice,
         sps=a.sps,
