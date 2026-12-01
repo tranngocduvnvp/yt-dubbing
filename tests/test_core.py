@@ -69,7 +69,7 @@ def test_sentence_ends_merges_overlapping_batches_and_falls_back():
         def __init__(self):
             pass
 
-        async def _json(self, system, payload):
+        async def _json(self, system, payload, sem=None):
             ids = [c["id"] for c in payload["chunks"]]
             seen.append((ids[0], ids[-1]))
             if 150 in ids:

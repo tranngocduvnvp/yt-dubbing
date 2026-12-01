@@ -118,7 +118,7 @@ class Translator:
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "calls": 0, "cache_hits": 0}
         self.usage_log = usage_log  # sổ token theo ngày (popup extension hiện)
 
-    async def _json(self, system: str, payload: dict) -> dict:
+    async def _json(self, system: str, payload: dict, sem: asyncio.Semaphore | None = None) -> dict:
         user = json.dumps(payload, ensure_ascii=False)
         key = hashlib.sha1(f"{self.model}\n{system}\n{user}".encode()).hexdigest()
         cpath = self.cache_dir / f"{key}.json" if self.cache_dir else None
@@ -127,7 +127,7 @@ class Translator:
             if self.usage_log:
                 self.usage_log.cache_hit()
             return json.loads(cpath.read_text("utf-8"))
-        async with self.sem:
+        async with sem or self.sem:
             for attempt in range(3):
                 resp = await self.client.chat.completions.create(
                     model=self.model,
@@ -160,6 +160,8 @@ class Translator:
             return set()
         batches = make_batches(chunks, target=60, slack=10)
         pos = {c.id: i for i, c in enumerate(chunks)}
+        # lô chia câu nhẹ (đầu ra chỉ vài chục số) → gửi nhiều lô cùng lúc hơn bước dịch: video 1 giờ ~27 lô
+        wide = asyncio.Semaphore(16)
 
         async def one(b: list[Chunk]) -> set[int]:
             lo, hi = pos[b[0].id], pos[b[-1].id] + 1
@@ -169,7 +171,7 @@ class Translator:
                 "chunks": [{"id": c.id, "en": c.text, "t": round(c.start, 1)} for c in seen],
             }
             try:
-                data = await self._json(SYSTEM_SENTENCES, payload)
+                data = await self._json(SYSTEM_SENTENCES, payload, wide)
                 got = {int(x) for x in data.get("ends") or [] if str(x).lstrip("-").isdigit()}
             except Exception:  # LLM trả rác / lỗi mạng → đoán theo dấu câu + chỗ ngừng
                 got = set()
