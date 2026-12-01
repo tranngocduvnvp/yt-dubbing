@@ -73,10 +73,20 @@ Không cần tải video: mở youtube.com như bình thường, giọng Việt 
    ```
 3. Cài extension (một lần): Chrome → `chrome://extensions` → bật *Developer mode* → *Load unpacked* → chọn thư mục
    `extension/` của repo. Ghim icon ytdub lên thanh công cụ.
-4. Mở một video YouTube có phụ đề tiếng Anh (tự động cũng được). Lần đầu video dừng vài giây (nhãn ⏳ góc trái) rồi
-   tự chạy tiếp; từ đó server dịch + sinh giọng đi trước chỗ đang xem (~2 phút).
+4. Mở video YouTube có phụ đề tiếng Anh (tự động cũng được). **Mặc định xem bản gốc**, extension không gọi server.
+   Muốn thuyết minh video nào thì bấm nút **TM** trên thanh điều khiển của player (cạnh nút CC) hoặc nút *Thuyết minh
+   video này* trong popup. Lần đầu video dừng vài giây (nhãn ⏳ góc trái) rồi tự chạy tiếp; từ đó server dịch + sinh
+   giọng đi trước chỗ đang xem (~2 phút). Video đã bật được nhớ (gạch đỏ dưới TM) → mở lại tự thuyết minh; bấm TM lần
+   nữa để tắt và quên video đó.
 
-Popup của extension: bật / tắt thuyết minh, bật / tắt phụ đề, mức nhỏ tiếng gốc khi có giọng Việt, âm lượng giọng.
+Popup của extension:
+- bật / tắt thuyết minh video đang xem;
+- phụ đề: *Song ngữ* · *Việt* · *Anh* · *Tắt* (tắt thì hiện lại phụ đề gốc của YouTube nếu đang bật CC);
+- tốc độ giọng thuyết minh 0.75×–1.5× (nút − / +, bước 0.05): áp ngay, không phải sinh lại giọng. Nhanh hơn → nói
+  xong sớm hơn; chậm hơn → câu sau chờ câu trước nói xong, đoạn nói dồn có thể trễ sau hình tối đa ~3 s (quá thì bỏ
+  câu đó, tới chỗ ngừng là khớp lại);
+- mức nhỏ tiếng gốc khi có giọng Việt, âm lượng giọng Việt.
+
 Server chỉ nhận request từ extension (Origin `chrome-extension://`) hoặc công cụ trên máy, trang web lạ bị chặn 403.
 
 Cách chạy: phụ đề YouTube có sẵn cho cả video → chia cửa sổ ~25 s (cửa sổ đầu ~12 s), 2 worker xử lý cửa sổ chứa chỗ

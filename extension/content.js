@@ -1,6 +1,8 @@
 // ytdub — phát giọng thuyết minh + phụ đề song ngữ đồng bộ với video đang xem trên youtube.com.
 // Server `ytdub serve` dịch + sinh giọng đi trước chỗ đang xem; script này chỉ hỏi trạng thái, tải audio từng câu
 // và phát đúng mốc `at` của câu theo video.currentTime (tua / dừng / đổi tốc độ đều theo video).
+// Mặc định TẮT: chỉ video nào người dùng bấm nút "TM" (trên thanh điều khiển player hoặc popup) mới thuyết minh;
+// danh sách video đã bật nhớ ở chrome.storage.local → mở lại video đó tự chạy tiếp (đã lưu sẵn ở server).
 (() => {
   const POLL_MS = 1500;
   const TICK_MS = 100;
@@ -8,15 +10,20 @@
   const MAX_FETCH = 3;
   const LATE_OK = 1.0; // trễ ≤ 1 s so với mốc câu → vẫn phát (bắt đầu giữa chừng cho khớp), trễ hơn → bỏ câu
   const MAX_HOLD_MS = 45000; // dừng video chờ warmup tối đa 45 s
+  const MAX_DRIFT = 3.0; // giọng chậm hơn video (tốc độ < 1×) → câu sau chờ câu trước nói xong, trễ tối đa 3 s
+  const MAX_VIDS = 500;
 
-  let cfg = { enabled: true, subs: true, duck: 0.25, voice: 1.0 };
+  // subMode: both | vi | en | off · rate: tốc độ giọng thuyết minh so với tốc độ video
+  let cfg = { subMode: "both", duck: 0.25, voice: 1.0, rate: 1.0 };
   let vid = null;
+  let on = false; // video đang xem đã được bật thuyết minh chưa
   let data = null; // JSON /api/state gần nhất
   let segs = []; // câu đã xử lý, theo `at` tăng dần
   const audioUrl = new Map(); // id câu → blob URL
   const fetching = new Set();
   const played = new Set();
   let cur = null; // { seg, el } câu đang phát
+  let lastEnd = null; // { at, t }: mốc câu vừa nói xong + giờ video lúc nói xong (để câu sau nối tiếp khi giọng chậm)
   let lastT = null;
   let lastWall = 0;
   let hold = null; // { since } — script đang dừng video để chờ warmup
@@ -65,17 +72,46 @@
     const u = ensureUi();
     if (!u) return;
     const p = player();
-    p.classList.toggle("ytdub-on", cfg.enabled && cfg.subs);
-    if (!seg || !cfg.subs) {
+    const mode = cfg.subMode;
+    p.classList.toggle("ytdub-on", on && mode !== "off"); // ẩn phụ đề gốc của YouTube khi hiện phụ đề của mình
+    if (!seg || !on || mode === "off") {
       u.root.style.display = "none";
       return;
     }
     const h = p.clientHeight || 360;
     u.root.style.setProperty("--ytdub-vi", `${Math.max(14, h * 0.047).toFixed(1)}px`);
     u.root.style.setProperty("--ytdub-en", `${Math.max(12, h * 0.038).toFixed(1)}px`);
-    if (u.vi.textContent !== seg.vi) u.vi.textContent = seg.vi;
-    if (u.en.textContent !== seg.en) u.en.textContent = seg.en;
-    u.root.style.display = "block";
+    u.root.dataset.mode = mode;
+    const vi = mode === "en" ? "" : seg.vi;
+    const en = mode === "vi" ? "" : seg.en;
+    if (u.vi.textContent !== vi) u.vi.textContent = vi;
+    if (u.en.textContent !== en) u.en.textContent = en;
+    u.root.style.display = vi || en ? "block" : "none";
+  }
+
+  // ---------- nút "TM" trên thanh điều khiển của player ----------
+  function ensureButton() {
+    let b = document.getElementById("ytdub-btn");
+    const bar = $("#movie_player .ytp-right-controls");
+    if (!bar) return;
+    if (!b) {
+      b = document.createElement("button");
+      b.id = "ytdub-btn";
+      b.className = "ytp-button";
+      b.textContent = "TM";
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setOn(!on);
+      });
+    }
+    if (b.parentElement !== bar) bar.prepend(b);
+    b.classList.toggle("ytdub-active", on);
+    const label = on ? "Tắt thuyết minh tiếng Việt" : "Bật thuyết minh tiếng Việt cho video này";
+    if (b.title !== label) {
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.setAttribute("aria-pressed", String(on));
+    }
   }
 
   function setBadge(text) {
@@ -125,12 +161,13 @@
     const v = video();
     const el = new Audio(audioUrl.get(seg.id));
     el.volume = cfg.voice;
-    el.playbackRate = v.playbackRate;
+    el.playbackRate = v.playbackRate * cfg.rate;
     if (offset > 0.15) el.currentTime = offset;
     played.add(seg.id);
     cur = { seg, el };
     el.onended = () => {
       if (cur && cur.el === el) cur = null;
+      lastEnd = { at: seg.at, t: video()?.currentTime ?? 0 };
     };
     el.play().catch((e) => {
       if (cur && cur.el === el) cur = null;
@@ -143,12 +180,13 @@
 
   function onSeek(t) {
     stopCur();
+    lastEnd = null;
     played.clear();
     for (const s of segs) if (s.at < t - LATE_OK) played.add(s.id);
     poll();
   }
 
-  function reset(newVid) {
+  function clear() {
     stopCur();
     restoreVolume();
     releaseHold();
@@ -159,11 +197,44 @@
     segs = [];
     data = null;
     lastT = null;
+    lastEnd = null;
     serverMsg = "";
-    vid = newVid;
     setSub(null);
     setBadge("");
-    if (vid && cfg.enabled) poll();
+  }
+
+  function reset(newVid) {
+    clear();
+    vid = newVid;
+    on = false;
+    if (!vid) return;
+    chrome.storage.local.get({ dubVids: {} }, ({ dubVids }) => {
+      if (vid !== newVid) return;
+      on = !!dubVids[vid]; // video đã bật thuyết minh lần trước → tự chạy tiếp
+      if (on) poll();
+    });
+  }
+
+  function setOn(flag) {
+    if (!vid || flag === on) return;
+    on = flag;
+    if (!on) {
+      clear();
+      player()?.classList.remove("ytdub-on");
+    } else {
+      poll();
+    }
+    const id = vid;
+    chrome.storage.local.get({ dubVids: {} }, ({ dubVids }) => {
+      if (flag) dubVids[id] = Date.now();
+      else delete dubVids[id];
+      const keys = Object.keys(dubVids);
+      if (keys.length > MAX_VIDS) {
+        keys.sort((a, b) => dubVids[a] - dubVids[b]);
+        for (const k of keys.slice(0, keys.length - MAX_VIDS)) delete dubVids[k];
+      }
+      chrome.storage.local.set({ dubVids });
+    });
   }
 
   // ---------- chờ warmup: dừng video khi câu sắp tới chưa có giọng ----------
@@ -201,14 +272,14 @@
   }
 
   async function poll() {
-    if (polling || !vid || !cfg.enabled) return;
+    if (polling || !vid || !on) return;
     const v = video();
     if (!v) return;
     polling = true;
     const v0 = vid;
     const r = await api(`/api/state?v=${v0}&t=${v.currentTime.toFixed(1)}`);
     polling = false;
-    if (v0 !== vid) return;
+    if (v0 !== vid || !on) return;
     if (!r.ok) {
       serverMsg =
         r.status === 0
@@ -226,7 +297,8 @@
     const v = video();
     const id = videoId();
     if (id !== vid) reset(id);
-    if (!v || !vid || !cfg.enabled) return;
+    if (vid) ensureButton();
+    if (!v || !vid || !on) return;
     const p = player();
     if (p && p.classList.contains("ad-showing")) {
       // quảng cáo dùng chung thẻ video → tạm ngưng hết
@@ -270,18 +342,20 @@
     if (cur) {
       if (v.paused && !cur.el.paused) cur.el.pause();
       if (!v.paused && cur.el.paused && !cur.el.ended && !needGesture) cur.el.play().catch(() => {});
-      if (cur.el.playbackRate !== v.playbackRate) cur.el.playbackRate = v.playbackRate;
+      if (cur.el.playbackRate !== v.playbackRate * cfg.rate) cur.el.playbackRate = v.playbackRate * cfg.rate;
     }
     if (!cur && !v.paused && !needGesture) {
       for (const s of segs) {
         if (s.at > t + 0.05) break;
         if (played.has(s.id)) continue;
-        if (t - s.at > LATE_OK || !s.audio) {
+        // tới mốc lúc câu trước còn đang nói (giọng chậm hơn) → nói nối tiếp từ đầu câu, không bỏ
+        const queued = lastEnd && s.at > lastEnd.at && s.at <= lastEnd.t + 0.05;
+        if (t - s.at > (queued ? MAX_DRIFT : LATE_OK) || !s.audio) {
           played.add(s.id); // trễ quá (vd vừa tua tới giữa câu) hoặc câu không có giọng → bỏ
           continue;
         }
         if (!audioUrl.has(s.id)) break; // chưa tải xong → chờ (warmup dừng video nếu cần)
-        play(s, t - s.at);
+        play(s, queued ? 0 : t - s.at);
         break;
       }
     }
@@ -312,15 +386,20 @@
     setInterval(tick, TICK_MS);
     setInterval(poll, POLL_MS);
   });
-  chrome.storage.onChanged.addListener((changes) => {
-    for (const [k, { newValue }] of Object.entries(changes)) cfg[k] = newValue;
-    if (!cfg.enabled) {
-      const keep = vid;
-      reset(null);
-      vid = keep; // giữ id để bật lại không bị tính là đổi video
-      player()?.classList.remove("ytdub-on");
-    } else {
-      poll();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync") {
+      for (const [k, { newValue }] of Object.entries(changes)) if (k in cfg) cfg[k] = newValue;
+      if (cur && "voice" in changes) cur.el.volume = cfg.voice;
+    } else if (area === "local" && changes.dubVids && vid) {
+      setOn(!!(changes.dubVids.newValue || {})[vid]); // bật / tắt cùng video ở tab khác
+    }
+  });
+  // popup hỏi / bật / tắt video đang xem ở tab này
+  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (msg.type === "get") reply({ vid, on });
+    else if (msg.type === "set") {
+      setOn(msg.on);
+      reply({ vid, on });
     }
   });
 })();

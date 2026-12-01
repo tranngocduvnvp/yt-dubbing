@@ -3,20 +3,57 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { width: 270px; margin: 12px; font: 14px/1.4 system-ui, sans-serif; }
+  body { width: 290px; margin: 12px; font: 14px/1.4 system-ui, sans-serif; }
   h1 { font-size: 16px; margin: 0 0 10px; }
-  label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  h2 { font-size: 12px; font-weight: 600; color: #666; text-transform: uppercase; margin: 14px 0 6px; }
+  button { font: inherit; cursor: pointer; }
+  #toggle { width: 100%; padding: 9px; border: 0; border-radius: 8px; font-weight: 600; background: #c00; color: #fff; }
+  #toggle.on { background: #e8e8e8; color: #222; }
+  #toggle:disabled { background: #eee; color: #888; cursor: default; }
+  #video { margin-top: 5px; font-size: 12px; color: #666; }
+  .seg { display: flex; border: 1px solid #ccc; border-radius: 8px; overflow: hidden; }
+  .seg label { flex: 1; text-align: center; padding: 6px 0; cursor: pointer; font-size: 13px; }
+  .seg label + label { border-left: 1px solid #ccc; }
+  .seg input { display: none; }
+  .seg input:checked + span { font-weight: 700; }
+  .seg label:has(input:checked) { background: #222; color: #fff; }
+  .rate { display: flex; align-items: center; gap: 6px; }
+  .rate button { width: 34px; height: 30px; border: 1px solid #ccc; border-radius: 6px; background: #fff; font-size: 16px; }
+  #rateVal { flex: 1; text-align: center; font-weight: 700; font-size: 16px; }
+  #rateReset { width: auto; padding: 0 8px; font-size: 12px; }
+  label.row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
   input[type=range] { flex: 1; }
-  #status { margin-top: 10px; padding: 6px 8px; border-radius: 6px; background: #f2f2f2; font-size: 12px; }
+  .hint { font-size: 12px; color: #777; margin-top: 4px; }
+  #status { margin-top: 12px; padding: 6px 8px; border-radius: 6px; background: #f2f2f2; font-size: 12px; }
   code { background: #e6e6e6; padding: 0 3px; border-radius: 3px; }
 </style>
 </head>
 <body>
   <h1>🎙️ Thuyết minh YouTube</h1>
-  <label><input type="checkbox" id="enabled"> Bật thuyết minh</label>
-  <label><input type="checkbox" id="subs"> Phụ đề song ngữ</label>
-  <label>Tiếng gốc khi có thuyết minh <input type="range" id="duck" min="0" max="1" step="0.05"></label>
-  <label>Âm lượng giọng thuyết minh <input type="range" id="voice" min="0" max="1" step="0.05"></label>
+  <button id="toggle" disabled>…</button>
+  <div id="video"></div>
+
+  <h2>Phụ đề</h2>
+  <div class="seg" id="subMode">
+    <label><input type="radio" name="sub" value="both"><span>Song ngữ</span></label>
+    <label><input type="radio" name="sub" value="vi"><span>Việt</span></label>
+    <label><input type="radio" name="sub" value="en"><span>Anh</span></label>
+    <label><input type="radio" name="sub" value="off"><span>Tắt</span></label>
+  </div>
+
+  <h2>Tốc độ giọng thuyết minh</h2>
+  <div class="rate">
+    <button id="rateDown" title="Chậm hơn">−</button>
+    <span id="rateVal">1.00×</span>
+    <button id="rateUp" title="Nhanh hơn">+</button>
+    <button id="rateReset">Mặc định</button>
+  </div>
+  <div class="hint">Chậm hơn 1× thì đoạn nói dồn có thể trễ sau hình vài giây.</div>
+
+  <h2>Âm lượng</h2>
+  <label class="row">Tiếng gốc khi có thuyết minh <input type="range" id="duck" min="0" max="1" step="0.05"></label>
+  <label class="row">Giọng thuyết minh <input type="range" id="voice" min="0" max="1" step="0.05"></label>
+
   <div id="status">Đang kiểm tra server…</div>
   <script src="popup.js"></script>
 </body>
