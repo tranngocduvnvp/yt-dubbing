@@ -315,7 +315,9 @@
           ? "ytdub: chưa kết nối được server — chạy `ytdub serve` hoặc kiểm tra địa chỉ server trong popup"
           : r.status === 401
             ? "ytdub: sai token — mở popup, dán đúng YTDUB_TOKEN của server"
-            : `ytdub: lỗi server ${r.status}`;
+            : r.status
+              ? `ytdub: lỗi server ${r.status}`
+              : `ytdub: ${r.error || "không gọi được extension"}`;
       releaseHold();
       return;
     }
@@ -325,7 +327,28 @@
     if (data.status === "need_captions") sendCaptions(v0);
   }
 
+  // extension vừa được cập nhật / tải lại (chrome://extensions ↻) → script cũ trong tab này mất kết nối với extension,
+  // mọi lời gọi hỏng. Dừng hẳn, trả âm lượng, gỡ giao diện, nhắc F5 (script mới chỉ chạy khi tải lại trang).
+  const timers = [];
+  function retire() {
+    for (const t of timers) clearInterval(t);
+    const wasOn = on;
+    stopCur();
+    restoreVolume();
+    releaseHold();
+    on = false;
+    player()?.classList.remove("ytdub-on");
+    document.getElementById("ytdub-btn")?.remove();
+    ui?.root.remove();
+    if (wasOn && ui) {
+      ui.badge.textContent = "ytdub vừa được cập nhật — bấm F5 để bật lại thuyết minh";
+      ui.badge.style.display = "block";
+      setTimeout(() => ui.badge.remove(), 10000);
+    } else ui?.badge.remove();
+  }
+
   function tick() {
+    if (!chrome.runtime?.id) return retire();
     const v = video();
     const id = videoId();
     if (id !== vid) reset(id);
@@ -415,8 +438,7 @@
 
   chrome.storage.sync.get(cfg, (got) => {
     cfg = { ...cfg, ...got };
-    setInterval(tick, TICK_MS);
-    setInterval(poll, POLL_MS);
+    timers.push(setInterval(tick, TICK_MS), setInterval(poll, POLL_MS));
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync") {
