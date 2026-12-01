@@ -52,12 +52,17 @@ def serve_main(argv: list[str]) -> None:
     p.add_argument("--sps", type=float, default=4.0)
     p.add_argument("--max-rate", type=int, default=35)
     p.add_argument("--port", type=int, default=8777)
+    p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 khi chạy trên VPS (bắt buộc kèm YTDUB_TOKEN)")
     a = p.parse_args(argv)
+    token = os.getenv("YTDUB_TOKEN", "")
+    if a.host not in ("127.0.0.1", "localhost", "::1") and len(token) < 16:
+        sys.exit("Mở server ra ngoài máy (--host) thì phải đặt YTDUB_TOKEN (≥ 16 ký tự) trong .env — tạo bằng: "
+                 "python -c \"import secrets; print(secrets.token_urlsafe(24))\"")
     if a.tts == "omnivoice" and not omni_url:
         sys.exit("Thiếu OMNIVOICE_URL: chạy notebook colab/omnivoice_colab.ipynb rồi dán URL + token nó in ra vào .env")
     o = Options(voice=a.voice, sps=a.sps, max_rate=a.max_rate, tts=a.tts, omni_url=omni_url,
                 omni_token=os.getenv("OMNIVOICE_TOKEN", ""))
-    serve(make_translator(), o, port=a.port)
+    serve(make_translator(), o, host=a.host, port=a.port, token=token)
 
 
 def main() -> None:

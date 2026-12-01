@@ -275,3 +275,52 @@ def test_usage_log_per_day_and_total(tmp_path):
     log2.cache_hit()
     t = log2.summary(days=1)["total"]
     assert t["usd"] == 0.62 and t["calls"] == 1 and t["cache_hits"] == 1
+
+
+def test_live_captions_from_extension_token_and_fallback(tmp_path, monkeypatch):
+    import asyncio
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ytdub import live
+    from ytdub.pipeline import Options
+
+    async def blocked(self):  # VPS: YouTube chặn yt-dlp
+        raise RuntimeError("Sign in to confirm you're not a bot")
+
+    async def no_work(self):  # chỉ kiểm phần lấy phụ đề, không dịch
+        return None
+
+    monkeypatch.setattr(live.LiveVideo, "_ytdlp_captions", blocked)
+    monkeypatch.setattr(live.LiveVideo, "_worker", no_work)
+    monkeypatch.setattr(live, "CLIENT_CAPTIONS_WAIT", 2.0)
+    json3 = {"events": [{"tStartMs": 0, "dDurationMs": 2000, "segs": [{"utf8": "hello world."}]}]}
+    auth = {"Authorization": "Bearer secret-token-123456"}
+
+    async def run():
+        app = live.make_app(None, Options(), tmp_path, token="secret-token-123456")
+        async with TestClient(TestServer(app)) as c:
+            assert (await c.get("/api/state?v=abc")).status == 401  # thiếu token
+            st = await (await c.get("/api/state?v=abc", headers=auth)).json()
+            assert st["status"] == "need_captions"
+            r = await c.post("/api/captions?v=abc", json={"title": "T", "duration": 3, "kind": "auto", "lang": "en",
+                                                         "json3": json3}, headers=auth)
+            assert r.status == 200
+            for _ in range(50):
+                st = await (await c.get("/api/state?v=abc", headers=auth)).json()
+                if st["status"] != "need_captions":
+                    break
+                await asyncio.sleep(0.05)
+            ok = st
+            await c.post("/api/captions?v=xyz", json={"error": "Video không có phụ đề tiếng Anh"}, headers=auth)
+            for _ in range(50):
+                st = await (await c.get("/api/state?v=xyz", headers=auth)).json()
+                if st["status"] == "error":
+                    break
+                await asyncio.sleep(0.05)
+            return ok, st
+
+    ok, bad = asyncio.run(run())
+    assert ok["status"] == "ready" and ok["title"] == "T" and len(ok["windows"]) == 1
+    assert (tmp_path / "abc" / "live" / "captions.json").exists()  # lần sau không cần gửi lại
+    assert bad["status"] == "error" and "không có phụ đề" in bad["error"] and "not a bot" in bad["error"]

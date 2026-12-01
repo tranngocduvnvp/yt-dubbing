@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -33,6 +34,7 @@ from .pipeline import Options, compute_slots, fit_segments, fit_segments_omni, l
 from .segment import SENT_END, chunk_words, compute_chunk_slots
 from .translate import Translator
 
+CLIENT_CAPTIONS_WAIT = 20.0  # chờ extension gửi phụ đề (lấy trong Chrome) tối đa bao lâu rồi mới tự dùng yt-dlp
 LOOKAHEAD = 120.0  # xử lý trước tối đa bao nhiêu giây so với chỗ đang xem
 IDLE_DROP = 15 * 60  # bỏ video khỏi bộ nhớ sau 15 phút không ai hỏi
 
@@ -92,14 +94,18 @@ class LiveVideo:
         self.translator = translator
         self.o = o
         self.workdir = workdir
-        self.status = "loading"  # loading | ready | error
+        self.cache = workdir / "live"
+        # need_captions: chờ extension gửi phụ đề lấy trong Chrome (IP + phiên YouTube của người xem) — server
+        # đặt trên VPS gọi YouTube bằng yt-dlp hay bị chặn "not a bot"
+        self.status = "loading" if (self.cache / "captions.json").exists() else "need_captions"
+        self.client_caps: dict | None = None  # phụ đề / lỗi extension gửi lên
+        self.caps_event = asyncio.Event()
         self.error = ""
         self.note = ""  # vd "OmniVoice không gọi được → tạm dùng edge-tts"
         self.title = ""
         self.total: float | None = None
         self.windows: list[Window] = []
         self.audio: dict[str, Path] = {}  # id câu → file wav
-        self.cache = workdir / "live"
         self.playhead = 0.0
         self.last_seen = time.time()
         self.wake = asyncio.Event()
@@ -116,20 +122,46 @@ class LiveVideo:
         if f.exists():
             c = json.loads(f.read_text("utf-8"))
         else:
-            info = await asyncio.to_thread(subs.extract_info, f"https://www.youtube.com/watch?v={self.vid}")
-            track_url, kind, lang = subs.pick_track(info)
-            c = {
-                "title": info.get("title") or "",
-                "duration": info.get("duration") or 0,
-                "kind": kind,
-                "lang": lang,
-                "json3": await asyncio.to_thread(subs.download_json3, track_url),
-            }
+            c = await self._client_captions()
+            if c is None:  # extension không gửi được → tự lấy bằng yt-dlp (chạy ở máy nhà thì được)
+                self.status = "loading"
+                try:
+                    c = await self._ytdlp_captions()
+                except Exception as e:
+                    why = (self.client_caps or {}).get("error") or "extension không gửi phụ đề"
+                    raise RuntimeError(f"Không lấy được phụ đề — trình duyệt: {why}; yt-dlp: {_short(e)}") from e
             self.cache.mkdir(parents=True, exist_ok=True)
             f.write_text(json.dumps(c, ensure_ascii=False), "utf-8")
         self.title = c["title"]
         self.total = float(c["duration"] or 0) or None
         return subs.parse_json3(c["json3"]), c["kind"], c["lang"]
+
+    def put_captions(self, data: dict) -> None:
+        """Extension gửi phụ đề lấy trong Chrome ({title, duration, kind, lang, json3}) hoặc {error}."""
+        self.client_caps = data
+        self.caps_event.set()
+
+    async def _client_captions(self) -> dict | None:
+        try:
+            await asyncio.wait_for(self.caps_event.wait(), CLIENT_CAPTIONS_WAIT)
+        except asyncio.TimeoutError:
+            return None
+        c = self.client_caps or {}
+        if c.get("error") or not isinstance(c.get("json3"), dict) or not subs.parse_json3(c["json3"]):
+            return None
+        log(f"[live] {self.vid} phụ đề do extension gửi ({c.get('kind')}, {c.get('lang')})")
+        return {k: c.get(k) for k in ("title", "duration", "kind", "lang", "json3")}
+
+    async def _ytdlp_captions(self) -> dict:
+        info = await asyncio.to_thread(subs.extract_info, f"https://www.youtube.com/watch?v={self.vid}")
+        track_url, kind, lang = subs.pick_track(info)
+        return {
+            "title": info.get("title") or "",
+            "duration": info.get("duration") or 0,
+            "kind": kind,
+            "lang": lang,
+            "json3": await asyncio.to_thread(subs.download_json3, track_url),
+        }
 
     async def _load(self) -> None:
         words, kind, lang = await self._captions()
@@ -271,7 +303,9 @@ def _short(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"[:300]
 
 
-def make_app(translator: Translator, o: Options, workroot: Path, usd_vnd: float = 26000) -> web.Application:
+def make_app(
+    translator: Translator, o: Options, workroot: Path, usd_vnd: float = 26000, token: str = ""
+) -> web.Application:
     videos: dict[str, LiveVideo] = {}
 
     @web.middleware
@@ -280,6 +314,9 @@ def make_app(translator: Translator, o: Options, workroot: Path, usd_vnd: float 
         origin = request.headers.get("Origin", "")
         if origin and not origin.startswith("chrome-extension://"):
             raise web.HTTPForbidden(text="origin")
+        # server mở ra internet (VPS) → bắt buộc token, không thì ai biết URL cũng tiêu tiền API dịch của mình
+        if token and not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}"):
+            raise web.HTTPUnauthorized(text="token")
         return await handler(request)
 
     def get(vid: str) -> LiveVideo:
@@ -308,6 +345,17 @@ def make_app(translator: Translator, o: Options, workroot: Path, usd_vnd: float 
         v.touch(float(t) if t else None)
         return web.json_response(v.state())
 
+    async def captions(request: web.Request) -> web.Response:
+        v = get(request.query.get("v", ""))
+        try:
+            data = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="json") from None
+        if not isinstance(data, dict):
+            raise web.HTTPBadRequest(text="json")
+        v.put_captions(data)
+        return web.json_response({"ok": True})
+
     async def audio(request: web.Request) -> web.Response:
         v = get(request.query.get("v", ""))
         f = v.audio.get(request.query.get("id", ""))
@@ -315,15 +363,17 @@ def make_app(translator: Translator, o: Options, workroot: Path, usd_vnd: float 
             raise web.HTTPNotFound()
         return web.Response(body=f.read_bytes(), content_type="audio/wav")
 
-    app = web.Application(middlewares=[guard])
+    app = web.Application(middlewares=[guard], client_max_size=32 * 1024**2)  # phụ đề video dài vài MB
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/usage", usage)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/audio", audio)
+    app.router.add_post("/api/captions", captions)
     return app
 
 
-def serve(translator: Translator, o: Options, host: str = "127.0.0.1", port: int = 8777) -> None:
-    log(f"[live] ytdub serve ở http://{host}:{port} · giọng {o.tts} · mở YouTube trên Chrome (đã cài extension)")
+def serve(translator: Translator, o: Options, host: str = "127.0.0.1", port: int = 8777, token: str = "") -> None:
+    log(f"[live] ytdub serve ở http://{host}:{port} · giọng {o.tts} · {'có' if token else 'không'} token"
+        " · mở YouTube trên Chrome (đã cài extension)")
     usd_vnd = float(os.getenv("USD_VND", "26000"))  # tỉ giá để popup quy ra tiền Việt
-    web.run_app(make_app(translator, o, Path("work"), usd_vnd), host=host, port=port, print=None)
+    web.run_app(make_app(translator, o, Path("work"), usd_vnd, token), host=host, port=port, print=None)

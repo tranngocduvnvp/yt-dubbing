@@ -105,6 +105,49 @@ cũng xem được; chỉ đoạn chưa xem mới cần Colab. Đổi `--voice`,
 trên Colab thì server không biết → xoá `work/<id>/live/` của video muốn làm lại. Đoạn phải tạm dùng edge-tts vì Colab
 rớt thì không lưu (lần sau làm lại bằng OmniVoice).
 
+**Phụ đề lấy trong Chrome, không phải trên server:** khi bật TM, extension lấy phụ đề tiếng Anh ngay trong trang
+YouTube (IP + phiên YouTube của người xem: bắt link `/api/timedtext` kèm token `pot` mà player tự gọi, chưa có thì bật CC
+một thoáng) rồi gửi lên server (`POST /api/captions`). Server không phải gọi YouTube → đặt trên VPS không bị chặn
+"Sign in to confirm you're not a bot". Extension không gửi được trong 20 s (video không có phụ đề Anh, extension bản
+cũ…) thì server mới tự dùng yt-dlp.
+
+## Chạy server trên VPS
+
+Server chế độ trực tiếp chỉ gọi LLM + OmniVoice, không gọi YouTube (phụ đề do extension gửi lên) → VPS nào cũng được,
+không cần GPU (~300 MB RAM). Chế độ offline `ytdub URL` vẫn tải video bằng yt-dlp → chạy ở máy nhà.
+
+1. Cài như mục *Cài đặt* (Ubuntu: `curl -LsSf https://astral.sh/uv/install.sh | sh` rồi `uv venv` …), không cần GPU.
+2. `.env` trên VPS: `DASHSCOPE_API_KEY`, `OMNIVOICE_URL` + `OMNIVOICE_TOKEN` (OmniVoice ở máy nhà expose qua
+   Cloudflare), và **`YTDUB_TOKEN`** — bắt buộc khi server mở ra internet, không thì ai biết URL cũng tiêu tiền API
+   dịch của bạn:
+   ```bash
+   python3 -c "import secrets; print('YTDUB_TOKEN=' + secrets.token_urlsafe(24))" >> .env
+   ```
+3. HTTPS phía trước server (token không được đi qua http trần). Chọn một:
+   - Cloudflare Tunnel trên VPS (không cần mở cổng): `cloudflared tunnel --url http://127.0.0.1:8777` (URL đổi mỗi
+     lần chạy lại — dùng *named tunnel* + tên miền của bạn để URL cố định);
+   - có tên miền trỏ về VPS: `caddy reverse-proxy --from ytdub.ten-mien.com --to 127.0.0.1:8777` (tự cấp HTTPS).
+4. Chạy nền bằng systemd (`/etc/systemd/system/ytdub.service`, sửa đường dẫn + user):
+   ```ini
+   [Unit]
+   Description=ytdub serve
+   After=network-online.target
+
+   [Service]
+   User=ubuntu
+   WorkingDirectory=/home/ubuntu/yt-thuyetminh
+   ExecStart=/home/ubuntu/yt-thuyetminh/.venv/bin/ytdub serve --port 8777
+   Restart=always
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   `sudo systemctl enable --now ytdub` · log: `journalctl -u ytdub -f`. Server nghe ở 127.0.0.1, ra ngoài qua
+   tunnel / Caddy; muốn nghe thẳng cổng VPS thì `--host 0.0.0.0` (server từ chối chạy nếu thiếu `YTDUB_TOKEN`).
+5. Extension → popup → *Server*: dán địa chỉ `https://…` + token → *Lưu & kiểm tra* → Chrome hỏi quyền gọi tới địa
+   chỉ đó → *Cho phép*. Dòng trạng thái báo `✅ Server ytdub đang chạy`. Cache bản dịch / giọng và thống kê token nằm
+   trên VPS (`work/`, `.cache/`).
+
 ## Tinh chỉnh
 
 | Triệu chứng (xem log `[fit]` / segments.json) | Chỉnh |

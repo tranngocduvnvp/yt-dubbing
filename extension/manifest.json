@@ -1,12 +1,19 @@
 {
   "manifest_version": 3,
   "name": "ytdub — Thuyết minh YouTube",
-  "version": "0.2.0",
-  "description": "Thuyết minh tiếng Việt + phụ đề song ngữ trực tiếp khi xem YouTube (cần chạy `ytdub serve` trên máy).",
+  "version": "0.3.0",
+  "description": "Thuyết minh tiếng Việt + phụ đề song ngữ trực tiếp khi xem YouTube (cần server `ytdub serve` trên máy hoặc VPS).",
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1:8777/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["page.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
     {
       "matches": ["https://www.youtube.com/*"],
       "js": ["content.js"],

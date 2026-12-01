@@ -36,6 +36,10 @@
   th:first-child, td:first-child { text-align: left; }
   tr.zero td { color: #aaa; }
   summary { margin-top: 6px; font-size: 12px; color: #444; cursor: pointer; }
+  label.col { display: block; margin: 6px 0; font-size: 12px; color: #444; }
+  label.col input { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 5px 6px;
+    border: 1px solid #ccc; border-radius: 6px; font: 13px system-ui, sans-serif; }
+  #save { width: 100%; padding: 6px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
 </style>
 </head>
 <body>
@@ -68,6 +72,13 @@
   <div id="usage" class="hint">Đang tải…</div>
 
   <div id="status">Đang kiểm tra server…</div>
+  <details id="srv">
+    <summary>Server (máy này / VPS)</summary>
+    <label class="col">Địa chỉ <input id="server" placeholder="http://127.0.0.1:8777"></label>
+    <label class="col">Token (YTDUB_TOKEN, để trống nếu server trên máy này)
+      <input id="token" type="password" autocomplete="off"></label>
+    <button id="save">Lưu &amp; kiểm tra</button>
+  </details>
   <script src="popup.js"></script>
 </body>
 </html>

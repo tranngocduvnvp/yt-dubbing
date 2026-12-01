@@ -34,16 +34,44 @@
   let lastGesture = -1e9;
   let serverMsg = "";
   let polling = false;
+  let capsSent = null; // id video đã gửi phụ đề cho server
+
+  // ---------- phụ đề tiếng Anh lấy trong Chrome (page.js) → server ----------
+  function pageCaptions(id) {
+    return new Promise((resolve) => {
+      const rid = Math.random().toString(36).slice(2);
+      const done = (e) => {
+        if (e.source !== window || e.data?.type !== "ytdub-captions" || e.data.id !== rid) return;
+        window.removeEventListener("message", done);
+        clearTimeout(timer);
+        resolve(e.data.error ? { error: e.data.error } : e.data.data);
+      };
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", done);
+        resolve({ error: "hết giờ chờ phụ đề trong trang" });
+      }, 15000);
+      window.addEventListener("message", done);
+      window.postMessage({ type: "ytdub-get-captions", id: rid, vid: id }, location.origin);
+    });
+  }
+
+  async function sendCaptions(id) {
+    if (capsSent === id) return;
+    capsSent = id;
+    const caps = await pageCaptions(id);
+    if (id !== vid) return;
+    await api(`/api/captions?v=${id}`, false, caps); // lỗi cũng gửi → server chuyển sang yt-dlp ngay
+  }
 
   const $ = (sel) => document.querySelector(sel);
   const player = () => document.getElementById("movie_player");
   const video = () => $("#movie_player video.html5-main-video") || $("video.html5-main-video");
   const videoId = () => (location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : null);
 
-  function api(path, binary = false) {
+  function api(path, binary = false, body = undefined) {
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ type: "api", path, binary }, (r) =>
+        chrome.runtime.sendMessage({ type: "api", path, binary, body }, (r) =>
           resolve(r || { ok: false, error: chrome.runtime.lastError?.message || "no reply" }),
         );
       } catch (e) {
@@ -199,6 +227,7 @@
     lastT = null;
     lastEnd = null;
     serverMsg = "";
+    capsSent = null;
     setSub(null);
     setBadge("");
   }
@@ -239,7 +268,7 @@
 
   // ---------- chờ warmup: dừng video khi câu sắp tới chưa có giọng ----------
   function waitingFor(t) {
-    if (!data || data.status === "loading") return "Đang đọc phụ đề video…";
+    if (!data || data.status === "loading" || data.status === "need_captions") return "Đang đọc phụ đề video…";
     if (data.status === "error") return "";
     const w = data.windows.find((w) => w.start <= t + 0.3 && t + 0.3 < w.end);
     if (w && (w.state === "pending" || w.state === "running")) return "Đang dịch + tạo giọng…";
@@ -283,14 +312,17 @@
     if (!r.ok) {
       serverMsg =
         r.status === 0
-          ? "ytdub: chưa kết nối được server — mở terminal chạy `ytdub serve`"
-          : `ytdub: lỗi server ${r.status}`;
+          ? "ytdub: chưa kết nối được server — chạy `ytdub serve` hoặc kiểm tra địa chỉ server trong popup"
+          : r.status === 401
+            ? "ytdub: sai token — mở popup, dán đúng YTDUB_TOKEN của server"
+            : `ytdub: lỗi server ${r.status}`;
       releaseHold();
       return;
     }
     serverMsg = "";
     data = r.json;
     segs = data.segments.slice().sort((a, b) => a.at - b.at);
+    if (data.status === "need_captions") sendCaptions(v0);
   }
 
   function tick() {
