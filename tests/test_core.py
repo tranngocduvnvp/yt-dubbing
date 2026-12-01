@@ -248,3 +248,30 @@ def test_live_rewatch_restores_from_disk_without_llm_or_tts(tmp_path, monkeypatc
     second = asyncio.run(watch())
     assert calls == used  # xem lại: không gọi LLM / TTS lần nào
     assert second["segments"] == first["segments"]
+
+
+def test_usage_log_per_day_and_total(tmp_path):
+    import json as _json
+    from datetime import date
+
+    from ytdub.usage import UsageLog
+
+    log = UsageLog(tmp_path / "u.jsonl", "qwen3.8-flash", price_in=0.15, price_out=0.47)
+    rows = [
+        {"ts": 1, "day": "2026-11-29", "model": "m", "in": 1000, "out": 500, "usd": 0.000385},
+        {"ts": 2, "day": "2026-12-01", "model": "m", "in": 2_000_000, "out": 1_000_000, "usd": 0.77},
+        {"ts": 3, "day": "2026-12-01", "cache": 1},
+    ]
+    (tmp_path / "u.jsonl").write_text("".join(_json.dumps(r) + "\n" for r in rows) + '{"ts": 4, "day"')  # dòng ghi dở
+    s = log.summary(days=3, today=date(2026, 12, 1))
+    assert [d["day"] for d in s["days"]] == ["2026-12-01", "2026-11-30", "2026-11-29"]
+    assert s["days"][0] == {"day": "2026-12-01", "calls": 1, "cache_hits": 1, "tokens_in": 2_000_000,
+                            "tokens_out": 1_000_000, "usd": 0.77}
+    assert s["days"][1]["calls"] == 0 and s["since"] == "2026-11-29"
+    assert s["total"]["tokens_in"] == 2_001_000 and abs(s["total"]["usd"] - 0.770385) < 1e-9
+
+    log2 = UsageLog(tmp_path / "v.jsonl", "m", price_in=0.15, price_out=0.47)
+    log2.record(1_000_000, 1_000_000)  # tiền tính theo giá lúc gọi
+    log2.cache_hit()
+    t = log2.summary(days=1)["total"]
+    assert t["usd"] == 0.62 and t["calls"] == 1 and t["cache_hits"] == 1

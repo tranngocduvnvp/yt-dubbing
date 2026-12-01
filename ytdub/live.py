@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import time
 import wave
 from dataclasses import dataclass, field, replace
@@ -270,7 +271,7 @@ def _short(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"[:300]
 
 
-def make_app(translator: Translator, o: Options, workroot: Path) -> web.Application:
+def make_app(translator: Translator, o: Options, workroot: Path, usd_vnd: float = 26000) -> web.Application:
     videos: dict[str, LiveVideo] = {}
 
     @web.middleware
@@ -293,6 +294,14 @@ def make_app(translator: Translator, o: Options, workroot: Path) -> web.Applicat
     async def health(_: web.Request) -> web.Response:
         return web.json_response({"ok": True, "tts": o.tts})
 
+    async def usage(request: web.Request) -> web.Response:
+        log_ = translator.usage_log
+        if log_ is None:
+            raise web.HTTPNotFound(text="usage")
+        days = max(1, min(int(request.query.get("days", "7")), 90))
+        data = await asyncio.to_thread(log_.summary, days)
+        return web.json_response({**data, "usd_vnd": usd_vnd})
+
     async def state(request: web.Request) -> web.Response:
         v = get(request.query.get("v", ""))
         t = request.query.get("t")
@@ -308,6 +317,7 @@ def make_app(translator: Translator, o: Options, workroot: Path) -> web.Applicat
 
     app = web.Application(middlewares=[guard])
     app.router.add_get("/api/health", health)
+    app.router.add_get("/api/usage", usage)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/audio", audio)
     return app
@@ -315,4 +325,5 @@ def make_app(translator: Translator, o: Options, workroot: Path) -> web.Applicat
 
 def serve(translator: Translator, o: Options, host: str = "127.0.0.1", port: int = 8777) -> None:
     log(f"[live] ytdub serve ở http://{host}:{port} · giọng {o.tts} · mở YouTube trên Chrome (đã cài extension)")
-    web.run_app(make_app(translator, o, Path("work")), host=host, port=port, print=None)
+    usd_vnd = float(os.getenv("USD_VND", "26000"))  # tỉ giá để popup quy ra tiền Việt
+    web.run_app(make_app(translator, o, Path("work"), usd_vnd), host=host, port=port, print=None)

@@ -16,6 +16,7 @@ from openai import AsyncOpenAI
 
 from .models import Chunk, Segment
 from .segment import make_batches
+from .usage import UsageLog
 
 SYSTEM_GROUP = """Bạn là biên dịch viên thuyết minh video từ tiếng Anh sang tiếng Việt.
 Đầu vào là JSON gồm các đoạn phụ đề ngắn ("chunks") theo thứ tự thời gian. Mỗi đoạn có:
@@ -86,6 +87,7 @@ class Translator:
         cache_dir: Path | None = None,
         concurrency: int = 4,
         temperature: float = 0.3,
+        usage_log: UsageLog | None = None,
     ):
         self.model = model
         self.client = AsyncOpenAI(base_url=base_url, api_key=api_key, max_retries=3, timeout=180)
@@ -94,6 +96,7 @@ class Translator:
         self.sem = asyncio.Semaphore(concurrency)
         self.temperature = temperature
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "calls": 0, "cache_hits": 0}
+        self.usage_log = usage_log  # sổ token theo ngày (popup extension hiện)
 
     async def _json(self, system: str, payload: dict) -> dict:
         user = json.dumps(payload, ensure_ascii=False)
@@ -101,6 +104,8 @@ class Translator:
         cpath = self.cache_dir / f"{key}.json" if self.cache_dir else None
         if cpath and cpath.exists():
             self.usage["cache_hits"] += 1
+            if self.usage_log:
+                self.usage_log.cache_hit()
             return json.loads(cpath.read_text("utf-8"))
         async with self.sem:
             for attempt in range(3):
@@ -115,6 +120,8 @@ class Translator:
                 if resp.usage:
                     self.usage["prompt_tokens"] += resp.usage.prompt_tokens or 0
                     self.usage["completion_tokens"] += resp.usage.completion_tokens or 0
+                    if self.usage_log:
+                        self.usage_log.record(resp.usage.prompt_tokens or 0, resp.usage.completion_tokens or 0)
                 try:
                     data = json.loads(_FENCE.sub("", (resp.choices[0].message.content or "").strip()))
                     break

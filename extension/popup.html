@@ -26,6 +26,16 @@
   .hint { font-size: 12px; color: #777; margin-top: 4px; }
   #status { margin-top: 12px; padding: 6px 8px; border-radius: 6px; background: #f2f2f2; font-size: 12px; }
   code { background: #e6e6e6; padding: 0 3px; border-radius: 3px; }
+  .cards { display: flex; gap: 6px; }
+  .card { flex: 1; padding: 6px 8px; border-radius: 8px; background: #f6f6f6; }
+  .card b { display: block; font-size: 15px; }
+  .card small { color: #666; font-size: 11px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th { text-align: right; color: #666; font-weight: 500; padding: 2px 4px; }
+  td { text-align: right; padding: 2px 4px; border-top: 1px solid #eee; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.zero td { color: #aaa; }
+  summary { margin-top: 6px; font-size: 12px; color: #444; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -53,6 +63,9 @@
   <h2>Âm lượng</h2>
   <label class="row">Tiếng gốc khi có thuyết minh <input type="range" id="duck" min="0" max="1" step="0.05"></label>
   <label class="row">Giọng thuyết minh <input type="range" id="voice" min="0" max="1" step="0.05"></label>
+
+  <h2>Chi phí dịch (LLM)</h2>
+  <div id="usage" class="hint">Đang tải…</div>
 
   <div id="status">Đang kiểm tra server…</div>
   <script src="popup.js"></script>

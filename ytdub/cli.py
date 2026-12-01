@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from .omnivoice import OmniVoiceError
 from .pipeline import Options, dub, log
 from .translate import Translator
+from .usage import UsageLog
 
 DEFAULT_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 
@@ -21,13 +22,21 @@ def make_translator() -> Translator:
     if not api_key:
         sys.exit("Thiếu API key: đặt DASHSCOPE_API_KEY (hoặc LLM_API_KEY) trong .env")
     extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}')
+    model = os.getenv("LLM_MODEL", "qwen3.8-flash")
     return Translator(
-        model=os.getenv("LLM_MODEL", "qwen3.8-flash"),
+        model=model,
         base_url=os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL),
         api_key=api_key,
         extra_body=json.loads(extra) if extra.strip() else None,
         cache_dir=Path(os.getenv("LLM_CACHE_DIR", ".cache/llm")),
         concurrency=int(os.getenv("LLM_CONCURRENCY", "4")),
+        # giá mặc định: qwen3.8-flash, Model Studio quốc tế (Singapore), USD / 1 triệu token
+        usage_log=UsageLog(
+            Path(os.getenv("LLM_USAGE_FILE", ".cache/usage.jsonl")),
+            model,
+            price_in=float(os.getenv("LLM_PRICE_IN", "0.15")),
+            price_out=float(os.getenv("LLM_PRICE_OUT", "0.47")),
+        ),
     )
 
 
