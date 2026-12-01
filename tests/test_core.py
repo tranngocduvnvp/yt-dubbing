@@ -4,7 +4,6 @@ from ytdub.models import Chunk, Segment, Word
 from ytdub.pipeline import compute_slots, next_rate, place
 from ytdub.segment import chunk_words, compute_chunk_slots, make_batches
 from ytdub.subs import parse_json3, pick_track
-from ytdub.translate import validate_groups
 
 
 def test_parse_json3_auto_words_and_tags():
@@ -46,12 +45,42 @@ def test_make_batches_cut_at_sentence_end():
     assert bs[0][-1].id == 44
 
 
-def test_validate_groups_keeps_valid_and_reports_missing():
-    data = {"groups": [{"ids": [0, 1], "vi": "a"}, {"ids": [3, 2], "vi": "sai thứ tự"}, {"ids": [4], "vi": "b"},
-                       {"ids": [4], "vi": "trùng"}, {"ids": [9], "vi": "lạ"}]}
-    groups, missing = validate_groups(data, [0, 1, 2, 3, 4])
-    assert groups == [([0, 1], "a"), ([4], "b")]
-    assert missing == [2, 3]
+def test_split_sentences_by_ends_and_cap_long():
+    from ytdub.translate import split_sentences
+
+    cs = [Chunk(i, i * 2.0, i * 2.0 + 1.8, f"w{i}") for i in range(20)]  # 40 s, không có chỗ hết câu nào
+    cs[7].end = 14.0  # (ngừng 0.2 s → 1.8 s chỗ 7|8: chỗ ngừng dài nhất)
+    cs[8].start, cs[8].end = 15.8, 17.6
+    groups = split_sentences(cs, {2})
+    assert [c.id for g in groups for c in g] == list(range(20))  # đủ, đúng thứ tự
+    assert [c.id for c in groups[0]] == [0, 1, 2]
+    assert all(g[-1].end - g[0].start <= 25.0 for g in groups)  # câu > 25 s bị tách
+
+
+def test_sentence_ends_merges_overlapping_batches_and_falls_back():
+    import asyncio
+
+    from ytdub.translate import Translator
+
+    cs = [Chunk(i, i * 1.0, i * 1.0 + 0.9, f"w{i}" + ("." if i == 150 else "")) for i in range(160)]
+    seen = []
+
+    class T(Translator):
+        def __init__(self):
+            pass
+
+        async def _json(self, system, payload):
+            ids = [c["id"] for c in payload["chunks"]]
+            seen.append((ids[0], ids[-1]))
+            if 150 in ids:
+                raise ValueError("LLM trả rác")  # lô cuối hỏng → đoán theo dấu câu
+            return {"ends": [i for i in ids if i % 10 == 9] + [999]}
+
+    ends = asyncio.run(T().sentence_ends(cs))
+    assert len(seen) >= 2 and any(a > 0 and a < seen[0][1] for a, _ in seen[1:])  # lô sau thấy cả phần cuối lô trước
+    assert {9, 19, 49}.issubset(ends) and 999 not in ends
+    assert 150 in ends and 159 in ends  # lô hỏng: dấu chấm + chunk cuối
+    assert 109 not in ends  # thuộc lô hỏng → không lấy từ lô trước
 
 
 def test_slots_rate_and_place_drift():
@@ -219,7 +248,11 @@ def test_live_rewatch_restores_from_disk_without_llm_or_tts(tmp_path, monkeypatc
         return words, "auto", "en"
 
     class FakeTranslator:
-        async def translate_chunks(self, chunks, sps, title):
+        async def sentence_ends(self, chunks, title=""):
+            return {c.id for c in chunks if c.text.endswith(".")}
+
+        async def translate_chunks(self, chunks, sps, title, ends=None, context=None):
+            assert all(c.id in ends for c in chunks[-1:])  # cửa sổ luôn kết thúc ở chỗ hết câu
             calls["llm"] += 1
             return [Segment(id=i, start=c.start, end=c.end, en=c.text, vi="xin chào " + c.text)
                     for i, c in enumerate(chunks)]
@@ -298,7 +331,13 @@ def test_live_captions_from_extension_token_and_fallback(tmp_path, monkeypatch):
     auth = {"Authorization": "Bearer secret-token-123456"}
 
     async def run():
-        app = live.make_app(None, Options(), tmp_path, token="secret-token-123456")
+        class Stub:
+            usage_log = None
+
+            async def sentence_ends(self, chunks, title=""):
+                return {chunks[-1].id}
+
+        app = live.make_app(Stub(), Options(), tmp_path, token="secret-token-123456")
         async with TestClient(TestServer(app)) as c:
             assert (await c.get("/api/state?v=abc")).status == 401  # thiếu token
             st = await (await c.get("/api/state?v=abc", headers=auth)).json()

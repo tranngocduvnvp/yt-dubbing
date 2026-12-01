@@ -55,12 +55,17 @@ def parse_json3(data: dict) -> list[Word]:
     Phụ đề thủ công không có mốc từng từ: chia đều thời gian của event cho các từ.
     """
     words: list[Word] = []
-    for ev in data.get("events", []):
-        segs = ev.get("segs")
-        if not segs:
-            continue
+    events = [ev for ev in data.get("events", []) if ev.get("segs")]
+    for k, ev in enumerate(events):
+        segs = ev["segs"]
         t0 = ev.get("tStartMs", 0) / 1000
         t_end = t0 + ev.get("dDurationMs", 0) / 1000
+        if k + 1 < len(events):
+            # phụ đề dạng dòng cuộn (2 dòng chồng thời gian lên nhau, không có mốc từng từ): chia đều tới hết
+            # dDuration làm chữ của dòng sau xen vào giữa dòng trước khi sắp theo thời gian → cắt ở event kế
+            nxt = events[k + 1].get("tStartMs", 0) / 1000
+            if nxt > t0:
+                t_end = min(t_end, nxt)
         pieces = [(t0 + s.get("tOffsetMs", 0) / 1000, s.get("utf8", "")) for s in segs]
         for i, (t, txt) in enumerate(pieces):
             toks = _TAG.sub(" ", txt).split()

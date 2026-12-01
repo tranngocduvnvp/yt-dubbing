@@ -1,7 +1,11 @@
 """Dịch bằng LLM qua API tương thích OpenAI (mặc định Qwen3.8-Flash trên Alibaba Model Studio).
 
-Một lần gọi cho mỗi lô ~50 chunk: LLM vừa gom chunk liên tiếp thành câu, vừa dịch, vừa giữ số âm tiết trong ngân
-sách thời gian. Lô chạy song song; kết quả cache theo hash prompt để chạy lại không tốn tiền.
+Hai bước, đều chạy song song theo lô, kết quả cache theo hash prompt để chạy lại không tốn tiền:
+1. `sentence_ends`: LLM chỉ đánh dấu chỗ HẾT CÂU trên chuỗi mẩu phụ đề (phụ đề tự động không có dấu câu). Rẻ: đầu ra
+   chỉ là danh sách id. Lô có phần chồng hai đầu để câu nằm vắt qua ranh giới lô vẫn được thấy trọn.
+2. `translate_chunks`: mỗi câu trọn vẹn (nhóm mẩu từ bước 1) dịch thành một câu tiếng Việt, ngân sách âm tiết tính
+   cho cả câu. Trước đây gom + dịch cùng lúc với ngân sách từng mẩu → LLM dịch vụn theo mảnh, có khi đẩy nửa câu
+   sang nhóm sau → TTS đọc đứt đoạn, lệch nhịp.
 """
 
 from __future__ import annotations
@@ -15,25 +19,36 @@ from pathlib import Path
 from openai import AsyncOpenAI
 
 from .models import Chunk, Segment
-from .segment import make_batches
+from .segment import SENT_END, make_batches
 from .usage import UsageLog
 
-SYSTEM_GROUP = """Bạn là biên dịch viên thuyết minh video từ tiếng Anh sang tiếng Việt.
-Đầu vào là JSON gồm các đoạn phụ đề ngắn ("chunks") theo thứ tự thời gian. Mỗi đoạn có:
+SYSTEM_SENTENCES = """Bạn chia câu cho phụ đề video tiếng Anh.
+Đầu vào là JSON gồm các mẩu phụ đề liên tiếp ("chunks"), mỗi mẩu có id, en (chữ, thường từ nhận dạng giọng nói tự
+động nên thiếu dấu câu) và t (giây bắt đầu).
+
+Hãy xác định mẩu KẾT THÚC của từng câu:
+- Một câu = một ý trọn vẹn, đọc lên tự nhiên. Không kết thúc câu giữa cụm từ, giữa "the ... of", trước tân ngữ, trước
+  bổ ngữ còn dang dở.
+- Câu dài hơn ~15 giây thì tách ở ranh giới mệnh đề (and, but, so, which, because…), mỗi phần vẫn phải trọn nghĩa.
+- Lời chào, câu cảm thán ngắn là câu riêng.
+
+Chỉ trả về JSON dạng: {"ends": [3, 7, 12]} (id mẩu cuối của mỗi câu, tăng dần)."""
+
+SYSTEM_TRANSLATE = """Bạn là biên dịch viên thuyết minh video từ tiếng Anh sang tiếng Việt.
+Đầu vào là JSON gồm các câu tiếng Anh liên tiếp ("items"), mỗi câu có:
 - id
-- en: chữ tiếng Anh, thường từ nhận dạng giọng nói tự động nên thiếu dấu câu và có thể nghe sai
-- syl: số âm tiết tiếng Việt tối đa đọc kịp trong thời lượng của đoạn đó
+- en: MỘT câu hoàn chỉnh, thường từ nhận dạng giọng nói tự động nên có thể nghe sai
+- syl: số âm tiết tiếng Việt tối đa đọc kịp trong thời lượng của câu
 
 Nhiệm vụ:
-1. Gom các đoạn LIÊN TIẾP thành câu hoặc vế câu hoàn chỉnh, mỗi nhóm tối đa 4 đoạn (câu dài thì tách theo vế).
-   Mọi id phải có mặt đúng một lần, đúng thứ tự.
-2. Dịch mỗi nhóm sang tiếng Việt văn nói, tự nhiên, kiểu thuyết minh truyền hình.
-3. Số âm tiết bản dịch (đếm theo dấu cách) KHÔNG vượt tổng syl của các đoạn trong nhóm.
-   Thà lược ý phụ và từ đệm còn hơn để câu dài.
+1. Dịch TỪNG câu thành một câu tiếng Việt văn nói, trọn vẹn, tự nhiên, kiểu thuyết minh truyền hình, có dấu câu cuối.
+2. Bản dịch của mục nào chỉ chứa nội dung của đúng mục đó: KHÔNG đẩy phần còn lại sang mục sau, KHÔNG kéo ý của mục
+   trước / sau vào.
+3. Số âm tiết bản dịch (đếm theo dấu cách) KHÔNG vượt syl. Thà lược ý phụ và từ đệm còn hơn để câu dài.
 4. Sửa lỗi nghe sai theo ngữ cảnh (vd "pfka" → Kafka). Giữ nguyên tên riêng, thương hiệu, thuật ngữ kỹ thuật quen dùng.
 5. Phần "context" (nếu có) là các câu ngay trước, chỉ để hiểu mạch, không dịch.
 
-Chỉ trả về JSON dạng: {"groups": [{"ids": [0, 1], "vi": "..."}, {"ids": [2], "vi": "..."}]}"""
+Chỉ trả về JSON dạng: {"items": [{"id": 0, "vi": "..."}, {"id": 1, "vi": "..."}]}"""
 
 SYSTEM_PLAIN = """Dịch từng đoạn phụ đề tiếng Anh sau sang tiếng Việt văn nói, kiểu thuyết minh.
 Mỗi mục có id, en, syl (số âm tiết tối đa, đếm theo dấu cách). Không vượt syl; sửa lỗi nghe sai theo ngữ cảnh.
@@ -51,30 +66,35 @@ def syllables(text: str) -> int:
     return len(text.split())
 
 
-def validate_groups(data: dict, expected: list[int]) -> tuple[list[tuple[list[int], str]], list[int]]:
-    """Giữ các nhóm hợp lệ (id liên tiếp, đúng thứ tự, không trùng); trả (nhóm, id bị thiếu)."""
-    pos_of = {cid: i for i, cid in enumerate(expected)}
-    taken = [False] * len(expected)
-    groups: list[tuple[int, list[int], str]] = []
-    for g in data.get("groups") or []:
-        if not isinstance(g, dict):
-            continue
-        vi = str(g.get("vi") or "").strip()
-        try:
-            ids = [int(x) for x in g.get("ids") or []]
-        except (TypeError, ValueError):
-            continue
-        if not ids or not vi:
-            continue
-        pos = [pos_of.get(x) for x in ids]
-        if None in pos or pos != list(range(pos[0], pos[0] + len(pos))) or any(taken[p] for p in pos):
-            continue
-        for p in pos:
-            taken[p] = True
-        groups.append((pos[0], ids, vi))
-    groups.sort()
-    missing = [expected[p] for p, t in enumerate(taken) if not t]
-    return [(ids, vi) for _, ids, vi in groups], missing
+MAX_SENTENCE_S = 25.0  # câu dài hơn → tự tách ở khoảng ngừng dài nhất (LLM quên tách)
+
+
+def split_sentences(chunks: list[Chunk], ends: set[int]) -> list[list[Chunk]]:
+    """Nhóm chunk thành câu theo `ends` (id chunk cuối câu); chunk cuối cùng luôn kết thúc câu."""
+    out: list[list[Chunk]] = []
+    cur: list[Chunk] = []
+    for i, c in enumerate(chunks):
+        cur.append(c)
+        if c.id in ends or i == len(chunks) - 1:
+            out.extend(_cap_length(cur))
+            cur = []
+    return out
+
+
+def _cap_length(group: list[Chunk]) -> list[list[Chunk]]:
+    if len(group) < 2 or group[-1].end - group[0].start <= MAX_SENTENCE_S:
+        return [group]
+    k = max(range(1, len(group)), key=lambda k: group[k].start - group[k - 1].end)
+    return _cap_length(group[:k]) + _cap_length(group[k:])
+
+
+def fallback_ends(chunks: list[Chunk]) -> set[int]:
+    """Không hỏi được LLM: hết câu ở dấu câu hoặc chỗ ngừng ≥ 1 s."""
+    return {
+        c.id
+        for i, c in enumerate(chunks)
+        if SENT_END.search(c.text) or (i + 1 < len(chunks) and chunks[i + 1].start - c.end >= 1.0)
+    }
 
 
 class Translator:
@@ -133,42 +153,78 @@ class Translator:
             cpath.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
         return data
 
-    async def translate_chunks(self, chunks: list[Chunk], sps: float, title: str = "") -> list[Segment]:
-        by_id = {c.id: c for c in chunks}
-        batches = make_batches(chunks)
-        contexts = [[] if i == 0 else [c.text for c in batches[i - 1][-3:]] for i in range(len(batches))]
+    async def sentence_ends(self, chunks: list[Chunk], title: str = "", overlap: int = 8) -> set[int]:
+        """Id chunk kết thúc câu. Lô ~60 chunk chạy song song, mỗi lô thấy thêm `overlap` chunk hai đầu; ranh giới
+        trong phần chính của lô nào thì lấy theo lô đó."""
+        if not chunks:
+            return set()
+        batches = make_batches(chunks, target=60, slack=10)
+        pos = {c.id: i for i, c in enumerate(chunks)}
+
+        async def one(b: list[Chunk]) -> set[int]:
+            lo, hi = pos[b[0].id], pos[b[-1].id] + 1
+            seen = chunks[max(0, lo - overlap) : hi + overlap]
+            payload = {
+                "video_title": title,
+                "chunks": [{"id": c.id, "en": c.text, "t": round(c.start, 1)} for c in seen],
+            }
+            try:
+                data = await self._json(SYSTEM_SENTENCES, payload)
+                got = {int(x) for x in data.get("ends") or [] if str(x).lstrip("-").isdigit()}
+            except Exception:  # LLM trả rác / lỗi mạng → đoán theo dấu câu + chỗ ngừng
+                got = set()
+            main = {c.id for c in b}
+            mine = got & main
+            return mine if mine else fallback_ends(b)
+
+        ends: set[int] = set()
+        for part in await asyncio.gather(*(one(b) for b in batches)):
+            ends |= part
+        ends.add(chunks[-1].id)
+        return ends
+
+    async def translate_chunks(
+        self,
+        chunks: list[Chunk],
+        sps: float,
+        title: str = "",
+        ends: set[int] | None = None,
+        context: list[str] | None = None,
+    ) -> list[Segment]:
+        """Chunk → câu (theo `ends`, không có thì hỏi LLM) → dịch từng câu. Lô ~30 câu chạy song song."""
+        if not chunks:
+            return []
+        if ends is None:
+            ends = await self.sentence_ends(chunks, title)
+        sents = split_sentences(chunks, ends)
+        batches = [sents[i : i + 30] for i in range(0, len(sents), 30)]
+        ctxs = [(context or []) if i == 0 else [" ".join(c.text for c in g) for g in batches[i - 1][-2:]]
+                for i in range(len(batches))]
         results = await asyncio.gather(
-            *(self._translate_batch(b, ctx, sps, title) for b, ctx in zip(batches, contexts, strict=True))
+            *(self._translate_sentences(b, ctx, sps, title) for b, ctx in zip(batches, ctxs, strict=True))
         )
-        segs: list[Segment] = []
-        for groups in results:
-            for ids, vi in groups:
-                cs = [by_id[i] for i in ids]
-                segs.append(Segment(0, cs[0].start, cs[-1].end, " ".join(c.text for c in cs), vi, ids))
-        segs.sort(key=lambda s: s.start)
+        segs = [
+            Segment(0, g[0].start, g[-1].end, " ".join(c.text for c in g), vi, [c.id for c in g])
+            for b, vis in zip(batches, results, strict=True)
+            for g, vi in zip(b, vis, strict=True)
+        ]
         for i, s in enumerate(segs):
             s.id = i
         return segs
 
-    async def _translate_batch(
-        self, batch: list[Chunk], context: list[str], sps: float, title: str
-    ) -> list[tuple[list[int], str]]:
-        payload = {
-            "video_title": title,
-            "context": context,
-            "chunks": [{"id": c.id, "en": c.text, "syl": max(2, round(c.slot * sps))} for c in batch],
-        }
-        data = await self._json(SYSTEM_GROUP, payload)
-        groups, missing = validate_groups(data, [c.id for c in batch])
-        if missing:  # LLM bỏ sót / gom sai → dịch riêng từng chunk còn thiếu
-            miss = [c for c in batch if c.id in set(missing)]
-            plain = await self._json(
-                SYSTEM_PLAIN,
-                {"items": [{"id": c.id, "en": c.text, "syl": max(2, round(c.slot * sps))} for c in miss]},
-            )
-            got = {int(it["id"]): str(it.get("vi") or "").strip() for it in plain.get("items") or [] if "id" in it}
-            groups += [([c.id], got.get(c.id) or c.text) for c in miss]
-        return groups
+    async def _translate_sentences(
+        self, sents: list[list[Chunk]], context: list[str], sps: float, title: str
+    ) -> list[str]:
+        items = [
+            {"id": k, "en": " ".join(c.text for c in g), "syl": max(2, round(sum(c.slot for c in g) * sps))}
+            for k, g in enumerate(sents)
+        ]
+        data = await self._json(SYSTEM_TRANSLATE, {"video_title": title, "context": context, "items": items})
+        got = _items(data)
+        missing = [it for it in items if not got.get(it["id"])]
+        if missing:  # LLM bỏ sót câu → dịch riêng các câu đó
+            got.update(_items(await self._json(SYSTEM_PLAIN, {"items": missing})))
+        return [got.get(it["id"]) or it["en"] for it in items]
 
     async def shorten(self, segs: list[Segment], sps: float, factor: float = 0.85) -> None:
         """Rút gọn bản dịch của các câu đọc quá dài so với slot (sửa tại chỗ)."""
@@ -192,3 +248,13 @@ class Translator:
                 new = got.get(s.id)
                 if new and syllables(new) < syllables(s.vi):
                     s.vi, s.shortened = new, True
+
+
+def _items(data: dict) -> dict[int, str]:
+    out: dict[int, str] = {}
+    for it in data.get("items") or []:
+        try:
+            out[int(it["id"])] = str(it.get("vi") or "").strip()
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out

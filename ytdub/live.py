@@ -39,9 +39,14 @@ LOOKAHEAD = 120.0  # xử lý trước tối đa bao nhiêu giây so với chỗ
 IDLE_DROP = 15 * 60  # bỏ video khỏi bộ nhớ sau 15 phút không ai hỏi
 
 
-def make_windows(chunks: list[Chunk], target: float = 25.0, lo: float = 15.0, hi: float = 35.0) -> list[list[Chunk]]:
-    """Chia chunk thành cửa sổ ~target giây; cắt ở chỗ hết câu, không có thì ở khoảng ngừng dài nhất trong [lo, hi].
+def make_windows(
+    chunks: list[Chunk], ends: set[int] | None = None, target: float = 25.0, lo: float = 15.0, hi: float = 35.0
+) -> list[list[Chunk]]:
+    """Chia chunk thành cửa sổ ~target giây, CHỈ cắt ở chỗ hết câu (`ends`: id chunk cuối câu, do LLM đánh dấu) để
+    không câu nào bị xé đôi giữa hai cửa sổ (mỗi cửa sổ dịch riêng). Không có `ends` → đoán theo dấu câu / chỗ ngừng.
     Cửa sổ đầu ngắn bằng nửa (~12 s) để xem từ đầu video chờ warmup ít hơn."""
+    if ends is None:
+        ends = {c.id for c in chunks if SENT_END.search(c.text)}
     out: list[list[Chunk]] = []
     i = 0
     while i < len(chunks):
@@ -51,17 +56,14 @@ def make_windows(chunks: list[Chunk], target: float = 25.0, lo: float = 15.0, hi
         if chunks[-1].start - t0 <= hi_:
             out.append(chunks[i:])
             break
-        cands = [k for k in range(i + 1, len(chunks)) if lo_ <= chunks[k].start - t0 <= hi_]
-        if not cands:  # chunk thưa (nhạc dài) → cắt ở chunk đầu tiên vượt lo
-            cands = [next(k for k in range(i + 1, len(chunks)) if chunks[k].start - t0 > lo_)]
-        cut = max(
-            cands,
-            key=lambda k: (
-                SENT_END.search(chunks[k - 1].text) is not None,
-                chunks[k].start - chunks[k - 1].end,
-                -abs(chunks[k].start - t0 - tg),
-            ),
-        )
+        in_range = [k for k in range(i + 1, len(chunks)) if lo_ <= chunks[k].start - t0 <= hi_]
+        cands = [k for k in in_range if chunks[k - 1].id in ends]
+        if not cands:  # câu dài vắt qua cả khoảng [lo, hi] → cắt ở chỗ hết câu gần nhất sau lo (cửa sổ dài hơn)
+            cands = [next((k for k in range(i + 1, len(chunks)) if chunks[k - 1].id in ends
+                           and chunks[k].start - t0 > lo_), 0)]
+        if not cands[0]:  # không còn chỗ hết câu nào (hiếm) → khoảng ngừng dài nhất
+            cands = in_range or [next(k for k in range(i + 1, len(chunks)) if chunks[k].start - t0 > lo_)]
+        cut = max(cands, key=lambda k: (chunks[k].start - chunks[k - 1].end, -abs(chunks[k].start - t0 - tg)))
         out.append(chunks[i:cut])
         i = cut
     return out
@@ -105,6 +107,7 @@ class LiveVideo:
         self.title = ""
         self.total: float | None = None
         self.windows: list[Window] = []
+        self.ends: set[int] = set()  # id chunk kết thúc câu
         self.audio: dict[str, Path] = {}  # id câu → file wav
         self.playhead = 0.0
         self.last_seen = time.time()
@@ -169,7 +172,8 @@ class LiveVideo:
         compute_chunk_slots(chunks)
         if not chunks:
             raise RuntimeError("Video không có phụ đề tiếng Anh")
-        groups = make_windows(chunks)
+        self.ends = await self.translator.sentence_ends(chunks, self.title)
+        groups = make_windows(chunks, self.ends)
         for k, cs in enumerate(groups):
             end = groups[k + 1][0].start if k + 1 < len(groups) else (self.total or cs[-1].end + 2.0)
             self.windows.append(Window(k, cs, cs[0].start, end))
@@ -181,7 +185,8 @@ class LiveVideo:
         o = self.o
         # giọng OmniVoice chọn trên Colab, không biết được khi Colab tắt → khoá chung "omnivoice"
         voice = "omnivoice" if o.tts == "omnivoice" else o.voice
-        raw = json.dumps([voice, o.sps, o.max_rate, round(w.end, 2), [(c.start, c.end, c.text) for c in w.chunks]])
+        raw = json.dumps(["v2", voice, o.sps, o.max_rate, round(w.end, 2),  # v2: dịch theo câu trọn vẹn
+                          [(c.start, c.end, c.text) for c in w.chunks]])
         return f"w{w.idx:03d}_" + hashlib.sha1(raw.encode()).hexdigest()[:12]
 
     def _restore(self, w: Window) -> bool:
@@ -239,7 +244,10 @@ class LiveVideo:
         w.state = "running"
         t0 = time.time()
         try:
-            segs = await self.translator.translate_chunks(w.chunks, self.o.sps, self.title)
+            prev_txt = [c.text for c in self.windows[w.idx - 1].chunks[-3:]] if w.idx else []
+            segs = await self.translator.translate_chunks(
+                w.chunks, self.o.sps, self.title, ends=self.ends, context=[" ".join(prev_txt)] if prev_txt else None
+            )
             compute_slots(segs, w.end)
             tts_dir = self.workdir / "tts_cache"
             fallback = False

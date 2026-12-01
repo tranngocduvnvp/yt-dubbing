@@ -34,17 +34,19 @@ Chạy lại cùng video không tốn thêm tiền: kết quả LLM cache ở `.
 1. **Phụ đề**: lấy json3 của YouTube (ưu tiên phụ đề người làm, sau đó phụ đề tự động `en-orig`). json3 của phụ
    đề tự động có mốc thời gian từng từ, không bị lặp chữ như vtt. Bỏ `[Music]`, `♪`…
 2. **Mẩu**: cắt chuỗi từ thành mẩu ngắn (≤ 12 từ) ở chỗ người nói ngừng > 0.6 s hoặc ở dấu câu.
-3. **LLM (một lần gọi / lô ~50 mẩu, chạy song song)**: gom các mẩu liên tiếp thành câu hoàn chỉnh (phụ đề tự động
-   không có dấu câu, dịch từng mẩu cụt sẽ rất dở), dịch kiểu văn nói, sửa lỗi nghe sai ("pfka" → Kafka), và giữ
-   số âm tiết ≤ ngân sách = thời lượng × `--sps` (mặc định 4 âm tiết/giây — đo được của giọng HoaiMy ở tốc độ gốc). Mẩu nào LLM bỏ sót / gom sai thì dịch
-   riêng lại.
-4. **Slot** của mỗi câu = từ lúc nó bắt đầu tới lúc câu sau bắt đầu (được mượn khoảng lặng giữa hai câu).
-5. **Khớp**: TTS ở +0% → đo độ dài thật (đã cắt lặng hai đầu).
+3. **Chia câu (LLM, lô ~60 mẩu chạy song song, chồng 8 mẩu hai đầu)**: phụ đề tự động không có dấu câu → LLM chỉ
+   đánh dấu mẩu nào kết thúc một câu trọn ý (câu > ~15 s tách ở ranh giới mệnh đề; > 25 s code tự tách ở chỗ ngừng
+   dài nhất). Đầu ra chỉ là danh sách id nên rẻ và nhanh (~2 s).
+4. **Dịch theo câu (LLM, lô ~30 câu)**: mỗi câu trọn vẹn → một câu tiếng Việt văn nói, sửa lỗi nghe sai ("pfka" →
+   Kafka), số âm tiết ≤ ngân sách của cả câu = thời lượng × `--sps` (mặc định 4 âm tiết/giây — đo được của giọng HoaiMy
+   ở tốc độ gốc). Không cho đẩy nửa câu sang câu sau. Câu nào LLM bỏ sót thì dịch riêng lại.
+5. **Slot** của mỗi câu = từ lúc nó bắt đầu tới lúc câu sau bắt đầu (được mượn khoảng lặng giữa hai câu).
+6. **Khớp**: TTS ở +0% → đo độ dài thật (đã cắt lặng hai đầu).
    - dài hơn slot > 1.3 lần → nhờ LLM rút gọn (gom một lần gọi), TTS lại;
    - vẫn dài hơn slot → TTS lại với `rate=+X%` của edge-tts (tự nhiên hơn kéo nhanh audio), trần `--max-rate 35`.
-6. **Đặt**: mỗi câu đặt đúng mốc bắt đầu; nếu câu trước còn đang nói thì lùi ngay sau nó, khoảng lặng kế tiếp
+7. **Đặt**: mỗi câu đặt đúng mốc bắt đầu; nếu câu trước còn đang nói thì lùi ngay sau nó, khoảng lặng kế tiếp
    kéo về đúng mốc.
-7. **Trộn**: ffmpeg `sidechaincompress` — tiếng gốc tự nhỏ khi có giọng thuyết minh, giữ nhạc nền lúc không nói.
+8. **Trộn**: ffmpeg `sidechaincompress` — tiếng gốc tự nhỏ khi có giọng thuyết minh, giữ nhạc nền lúc không nói.
 
 ## Giọng OmniVoice (mượt hơn, chạy trên GPU Google Colab)
 
@@ -93,7 +95,8 @@ Popup của extension:
 
 Server chỉ nhận request từ extension (Origin `chrome-extension://`) hoặc công cụ trên máy, trang web lạ bị chặn 403.
 
-Cách chạy: phụ đề YouTube có sẵn cho cả video → chia cửa sổ ~25 s (cửa sổ đầu ~12 s), 2 worker xử lý cửa sổ chứa chỗ
+Cách chạy: phụ đề YouTube có sẵn cho cả video → chia câu cho cả video (bước 3 ở trên, ~2 s) → chia cửa sổ ~25 s
+(cửa sổ đầu ~12 s), **chỉ cắt ở chỗ hết câu** nên không câu nào bị xé đôi giữa hai cửa sổ; 2 worker xử lý cửa sổ chứa chỗ
 đang xem trước rồi các cửa sổ phía sau. Extension hỏi trạng thái mỗi 1.5 s, tải trước audio từng câu, phát đúng mốc
 theo `video.currentTime` (dừng / tua / đổi tốc độ đều theo video); câu chưa có giọng → tạm dừng video tối đa 45 s.
 Tua xa → cửa sổ ở chỗ mới được ưu tiên, chờ thêm vài giây. Quảng cáo → tạm ngưng. OmniVoice rớt giữa chừng → tự
