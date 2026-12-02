@@ -97,8 +97,8 @@ Server chỉ nhận request từ extension (Origin `chrome-extension://`) hoặc
 
 Cách chạy: phụ đề YouTube có sẵn cho cả video → chia câu cho cả video (bước 3 ở trên, ~2 s) → chia cửa sổ ~25 s
 (cửa sổ đầu ~12 s), **chỉ cắt ở chỗ hết câu** nên không câu nào bị xé đôi giữa hai cửa sổ; 2 worker xử lý cửa sổ chứa chỗ
-đang xem trước rồi các cửa sổ phía sau **tới hết video, kể cả lúc pause** (`ytdub serve --lookahead 180` giới
-hạn chỉ làm trước 3 phút — dùng Colab muốn đỡ tốn quota; đóng tab > 2 phút thì server thôi làm trước). Extension hỏi trạng thái mỗi 1.5 s, tải trước audio từng câu, phát đúng mốc
+đang xem trước rồi các cửa sổ phía sau **tới 5 phút phía trước, kể cả lúc pause** (`ytdub serve --lookahead N`
+đổi số giây, `--lookahead 0` = làm hết video; đóng tab > 2 phút thì server thôi làm trước). Extension hỏi trạng thái mỗi 1.5 s, tải trước audio từng câu, phát đúng mốc
 theo `video.currentTime` (dừng / tua / đổi tốc độ đều theo video); câu chưa có giọng → tạm dừng video tối đa 45 s.
 Tua xa → cửa sổ ở chỗ mới được ưu tiên, chờ thêm vài giây. Quảng cáo → tạm ngưng. OmniVoice rớt giữa chừng → tự
 chuyển edge-tts, nhãn báo trên video. Đo trên máy (RTX 5060 Ti): chờ lần đầu ~6 s.

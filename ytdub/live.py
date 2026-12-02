@@ -2,7 +2,7 @@
 
 Phụ đề YouTube có sẵn cho cả video ngay từ đầu → không cần nghe trực tiếp, chỉ cần dịch + sinh giọng ĐI TRƯỚC chỗ
 đang xem. Video được chia cửa sổ ~25 s (cắt ở chỗ hết câu / ngừng lâu); worker xử lý cửa sổ chứa chỗ đang xem trước,
-rồi lần lượt các cửa sổ phía sau (mặc định tới hết video, kể cả lúc pause; `--lookahead N` giới hạn N giây). Extension hỏi /api/state mỗi ~1.5 s (kèm chỗ đang xem),
+rồi lần lượt các cửa sổ phía sau trong tầm `--lookahead` giây (mặc định 5 phút, kể cả lúc pause; 0 = hết video). Extension hỏi /api/state mỗi ~1.5 s (kèm chỗ đang xem),
 tải audio từng câu qua /api/audio và tự phát đúng mốc theo video.currentTime.
 
 Lưu đĩa ở work/<id>/live/: phụ đề gốc (captions.json) + từng cửa sổ đã xong (câu dịch + wav từng câu). Xem lại video
@@ -91,7 +91,7 @@ class Window:
 
 
 class LiveVideo:
-    def __init__(self, vid: str, translator: Translator, o: Options, workdir: Path, lookahead: float = 0.0):
+    def __init__(self, vid: str, translator: Translator, o: Options, workdir: Path, lookahead: float = 300.0):
         self.vid = vid
         self.lookahead = lookahead  # làm trước tối đa bao nhiêu giây so với chỗ đang xem; 0 = tới hết video
         self.translator = translator
@@ -321,7 +321,7 @@ def make_app(
     workroot: Path,
     usd_vnd: float = 26000,
     token: str = "",
-    lookahead: float = 0.0,
+    lookahead: float = 300.0,
 ) -> web.Application:
     videos: dict[str, LiveVideo] = {}
 
@@ -395,7 +395,7 @@ def serve(
     host: str = "127.0.0.1",
     port: int = 8777,
     token: str = "",
-    lookahead: float = 0.0,
+    lookahead: float = 300.0,
 ) -> None:
     log(f"[live] ytdub serve ở http://{host}:{port} · giọng {o.tts} · {'có' if token else 'không'} token"
         " · mở YouTube trên Chrome (đã cài extension)")

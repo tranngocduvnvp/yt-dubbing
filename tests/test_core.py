@@ -365,7 +365,7 @@ def test_live_captions_from_extension_token_and_fallback(tmp_path, monkeypatch):
     assert bad["status"] == "error" and "không có phụ đề" in bad["error"] and "not a bot" in bad["error"]
 
 
-def test_live_lookahead_whole_video_by_default_and_stops_when_tab_closed(tmp_path, monkeypatch):
+def test_live_lookahead_limit_and_stops_when_tab_closed(tmp_path, monkeypatch):
     import asyncio
     import time
 
@@ -379,7 +379,7 @@ def test_live_lookahead_whole_video_by_default_and_stops_when_tab_closed(tmp_pat
 
     async def run():
         out = {}
-        for la in (0.0, 120.0):
+        for la in (0.0, 120.0, 300.0):
             v = live.LiveVideo("abc", None, Options(), tmp_path, lookahead=la)
             v.windows = [live.Window(k, [], k * 25.0, (k + 1) * 25.0) for k in range(40)]  # video ~17 phút
             for w in v.windows[:12]:
@@ -394,4 +394,5 @@ def test_live_lookahead_whole_video_by_default_and_stops_when_tab_closed(tmp_pat
     out = asyncio.run(run())
     assert out[0.0] == 300.0  # mặc định: pause vẫn làm tiếp phía sau, đoạn gần nhất trước
     assert out[120.0] is None  # --lookahead 120: đã đi trước đủ 2 phút → chờ
+    assert out[300.0] == 300.0  # mặc định 5 phút: pause ở 100 s vẫn làm tiếp tới ~400 s
     assert out["0.0-away"] is None and out["120.0-away"] is None
