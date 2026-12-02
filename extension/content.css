@@ -5,6 +5,7 @@
   left: 50%;
   bottom: 11%;
   transform: translateX(-50%);
+  will-change: transform; /* lớp vẽ riêng, cố định → không bắt Chrome vẽ lại video khi đổi chữ */
   width: 88%;
   text-align: center;
   pointer-events: none;

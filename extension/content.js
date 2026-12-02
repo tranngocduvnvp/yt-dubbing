@@ -102,19 +102,23 @@
     const p = player();
     const mode = cfg.subMode;
     p.classList.toggle("ytdub-on", on && mode !== "off"); // ẩn phụ đề gốc của YouTube khi hiện phụ đề của mình
-    if (!seg || !on || mode === "off") {
-      u.root.style.display = "none";
-      return;
-    }
+    // khung phụ đề LUÔN có mặt khi bật TM, chỉ đổi chữ: bật / tắt display đè lên video ở đầu / cuối mỗi câu có thể làm
+    // Chrome chuyển cách vẽ video (overlay ↔ composite) → khung hình khựng một nhịp
+    const show = on && mode !== "off";
+    const want = show ? "block" : "none";
+    if (u.root.style.display !== want) u.root.style.display = want;
+    if (!show) return;
     const h = p.clientHeight || 360;
-    u.root.style.setProperty("--ytdub-vi", `${Math.max(14, h * 0.047).toFixed(1)}px`);
-    u.root.style.setProperty("--ytdub-en", `${Math.max(12, h * 0.038).toFixed(1)}px`);
-    u.root.dataset.mode = mode;
-    const vi = mode === "en" ? "" : seg.vi;
-    const en = mode === "vi" ? "" : seg.en;
+    const fv = `${Math.max(14, h * 0.047).toFixed(1)}px`;
+    if (u.root.style.getPropertyValue("--ytdub-vi") !== fv) {
+      u.root.style.setProperty("--ytdub-vi", fv);
+      u.root.style.setProperty("--ytdub-en", `${Math.max(12, h * 0.038).toFixed(1)}px`);
+    }
+    if (u.root.dataset.mode !== mode) u.root.dataset.mode = mode;
+    const vi = !seg || mode === "en" ? "" : seg.vi;
+    const en = !seg || mode === "vi" ? "" : seg.en;
     if (u.vi.textContent !== vi) u.vi.textContent = vi;
     if (u.en.textContent !== en) u.en.textContent = en;
-    u.root.style.display = vi || en ? "block" : "none";
   }
 
   // ---------- nút "TM" trên thanh điều khiển của player ----------
@@ -177,30 +181,58 @@
   }
 
   // ---------- phát câu ----------
-  function stopCur() {
-    if (cur) {
-      cur.el.pause();
-      cur.el.src = "";
+  // MỘT luồng âm thanh mở suốt phiên xem: AudioContext cố định + một thẻ <audio> dùng lại cho mọi câu. Trước đây
+  // mỗi câu một new Audio() (24 kHz) → Chrome / PipeWire mở rồi đóng một luồng ra loa riêng ở đầu và cuối mỗi câu →
+  // đồng hồ âm thanh mà YouTube dùng để đồng bộ hình bị khựng → khung hình đứng một nhịp đúng lúc bắt đầu / hết câu.
+  let actx = null;
+  let dubEl = null;
+  let audioWait = 0; // lúc bắt đầu chờ AudioContext chạy
+  function audioOut() {
+    if (!actx) {
+      actx = new AudioContext({ latencyHint: "playback" });
+      dubEl = new Audio();
+      dubEl.preservesPitch = true; // đổi tốc độ giọng không đổi cao độ
+      actx.createMediaElementSource(dubEl).connect(actx.destination);
     }
+    if (actx.state === "suspended") actx.resume().catch(() => {});
+    return dubEl;
+  }
+  function closeAudio() {
+    if (actx) actx.close().catch(() => {});
+    actx = null;
+    dubEl = null;
+  }
+
+  function stopCur() {
+    if (cur) cur.el.pause();
     cur = null;
   }
 
   function play(seg, offset) {
     const v = video();
-    const el = new Audio(audioUrl.get(seg.id));
+    const el = audioOut();
+    if (actx.state !== "running") {
+      // vừa tạo / vừa resume → chờ một chút; quá 1.5 s vẫn chưa chạy = Chrome chặn tiếng vì trang chưa được bấm
+      const now = performance.now();
+      if (!audioWait) audioWait = now;
+      else if (now - audioWait > 1500) needGesture = true;
+      return;
+    }
+    audioWait = 0;
+    el.src = audioUrl.get(seg.id);
     el.volume = cfg.voice;
     el.playbackRate = v.playbackRate * cfg.rate;
     if (offset > 0.15) el.currentTime = offset;
     played.add(seg.id);
     cur = { seg, el };
     el.onended = () => {
-      if (cur && cur.el === el) cur = null;
+      if (cur && cur.seg === seg) cur = null;
       lastEnd = { at: seg.at, t: video()?.currentTime ?? 0 };
     };
     el.play().catch((e) => {
-      if (cur && cur.el === el) cur = null;
+      if (cur && cur.seg === seg) cur = null;
       if (e.name === "NotAllowedError") {
-        needGesture = true; // Chrome chặn tự phát tiếng khi trang chưa được bấm lần nào
+        needGesture = true;
         played.delete(seg.id);
       }
     });
@@ -216,6 +248,7 @@
 
   function clear() {
     stopCur();
+    closeAudio(); // tắt TM / đổi video → nhả luồng âm thanh
     restoreVolume();
     releaseHold();
     for (const u of audioUrl.values()) URL.revokeObjectURL(u);
@@ -247,6 +280,7 @@
   function setOn(flag) {
     if (!vid || flag === on) return;
     on = flag;
+    if (on) audioOut(); // mở luồng âm thanh ngay lúc bấm TM (cú bấm là thao tác người dùng → Chrome cho phát tiếng)
     if (!on) {
       clear();
       player()?.classList.remove("ytdub-on");
@@ -334,6 +368,7 @@
     for (const t of timers) clearInterval(t);
     const wasOn = on;
     stopCur();
+    closeAudio();
     restoreVolume();
     releaseHold();
     on = false;
@@ -432,6 +467,8 @@
   // ---------- khởi động ----------
   const unlock = () => {
     needGesture = false;
+    audioWait = 0;
+    if (actx && actx.state === "suspended") actx.resume().catch(() => {});
     lastGesture = performance.now();
   };
   document.addEventListener("pointerdown", unlock, true);
