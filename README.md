@@ -87,7 +87,7 @@ Popup của extension:
 - tốc độ giọng thuyết minh 0.75×–1.5× (nút − / +, bước 0.05): áp ngay, không phải sinh lại giọng. Nhanh hơn → nói
   xong sớm hơn; chậm hơn → câu sau chờ câu trước nói xong, đoạn nói dồn có thể trễ sau hình tối đa ~3 s (quá thì bỏ
   câu đó, tới chỗ ngừng là khớp lại);
-- mức nhỏ tiếng gốc khi có giọng Việt, âm lượng giọng Việt;
+- âm lượng tiếng gốc khi bật thuyết minh (giữ cố định suốt video, cả giữa các câu), âm lượng giọng Việt;
 - **chi phí dịch**: tiền + token hôm nay và từ trước tới nay (USD, quy ra VNĐ), bấm mở bảng token vào / ra / số lượt
   gọi / lượt dùng cache của 7 ngày gần nhất. Mỗi lượt gọi LLM (cả `ytdub` offline lẫn `ytdub serve`) ghi một dòng vào
   `.cache/usage.jsonl`, tiền tính lúc gọi theo `LLM_PRICE_IN` / `LLM_PRICE_OUT` (USD / 1 triệu token, mặc định

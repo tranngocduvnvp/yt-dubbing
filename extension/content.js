@@ -414,7 +414,9 @@
         break;
       }
     }
-    duck(!!cur && !cur.el.paused);
+    // bật thuyết minh → tiếng gốc luôn ở mức thanh "Tiếng gốc khi bật thuyết minh", kể cả giữa các câu (vặn to lại
+    // sau mỗi câu nghe giật); tắt TM / quảng cáo → trả âm lượng cũ
+    duck(true);
 
     const show = segs.find((s) => s.show[0] <= t && t < s.show[1]);
     setSub(show);
