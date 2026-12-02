@@ -2,7 +2,7 @@
 
 Phụ đề YouTube có sẵn cho cả video ngay từ đầu → không cần nghe trực tiếp, chỉ cần dịch + sinh giọng ĐI TRƯỚC chỗ
 đang xem. Video được chia cửa sổ ~25 s (cắt ở chỗ hết câu / ngừng lâu); worker xử lý cửa sổ chứa chỗ đang xem trước,
-rồi lần lượt các cửa sổ phía sau trong tầm LOOKAHEAD giây. Extension hỏi /api/state mỗi ~1.5 s (kèm chỗ đang xem),
+rồi lần lượt các cửa sổ phía sau (mặc định tới hết video, kể cả lúc pause; `--lookahead N` giới hạn N giây). Extension hỏi /api/state mỗi ~1.5 s (kèm chỗ đang xem),
 tải audio từng câu qua /api/audio và tự phát đúng mốc theo video.currentTime.
 
 Lưu đĩa ở work/<id>/live/: phụ đề gốc (captions.json) + từng cửa sổ đã xong (câu dịch + wav từng câu). Xem lại video
@@ -35,7 +35,7 @@ from .segment import SENT_END, chunk_words, compute_chunk_slots
 from .translate import Translator
 
 CLIENT_CAPTIONS_WAIT = 20.0  # chờ extension gửi phụ đề (lấy trong Chrome) tối đa bao lâu rồi mới tự dùng yt-dlp
-LOOKAHEAD = 120.0  # xử lý trước tối đa bao nhiêu giây so với chỗ đang xem
+AWAY_STOP = 120.0  # extension không hỏi quá 2 phút (đóng tab) → thôi làm trước, đỡ tốn LLM / GPU
 IDLE_DROP = 15 * 60  # bỏ video khỏi bộ nhớ sau 15 phút không ai hỏi
 
 
@@ -91,8 +91,9 @@ class Window:
 
 
 class LiveVideo:
-    def __init__(self, vid: str, translator: Translator, o: Options, workdir: Path):
+    def __init__(self, vid: str, translator: Translator, o: Options, workdir: Path, lookahead: float = 0.0):
         self.vid = vid
+        self.lookahead = lookahead  # làm trước tối đa bao nhiêu giây so với chỗ đang xem; 0 = tới hết video
         self.translator = translator
         self.o = o
         self.workdir = workdir
@@ -213,9 +214,12 @@ class LiveVideo:
             cursor = s.placed_at + s.dur + self.o.gap
 
     def _next_window(self) -> Window | None:
+        if time.time() - self.last_seen > AWAY_STOP:
+            return None
         t = self.playhead
-        todo = [w for w in self.windows if w.state == "pending" and w.end > t - 1 and w.start < t + LOOKAHEAD]
-        return min(todo, key=lambda w: w.start) if todo else None
+        ahead = self.lookahead or float("inf")
+        todo = [w for w in self.windows if w.state == "pending" and w.end > t - 1 and w.start < t + ahead]
+        return min(todo, key=lambda w: w.start) if todo else None  # gần chỗ đang xem nhất trước
 
     async def _run(self) -> None:
         try:
@@ -312,7 +316,12 @@ def _short(e: Exception) -> str:
 
 
 def make_app(
-    translator: Translator, o: Options, workroot: Path, usd_vnd: float = 26000, token: str = ""
+    translator: Translator,
+    o: Options,
+    workroot: Path,
+    usd_vnd: float = 26000,
+    token: str = "",
+    lookahead: float = 0.0,
 ) -> web.Application:
     videos: dict[str, LiveVideo] = {}
 
@@ -333,7 +342,7 @@ def make_app(
         for k in [k for k, v in videos.items() if time.time() - v.last_seen > IDLE_DROP]:
             videos.pop(k).task.cancel()
         if vid not in videos:
-            videos[vid] = LiveVideo(vid, translator, o, workroot / vid)
+            videos[vid] = LiveVideo(vid, translator, o, workroot / vid, lookahead)
         return videos[vid]
 
     async def health(_: web.Request) -> web.Response:
@@ -380,8 +389,16 @@ def make_app(
     return app
 
 
-def serve(translator: Translator, o: Options, host: str = "127.0.0.1", port: int = 8777, token: str = "") -> None:
+def serve(
+    translator: Translator,
+    o: Options,
+    host: str = "127.0.0.1",
+    port: int = 8777,
+    token: str = "",
+    lookahead: float = 0.0,
+) -> None:
     log(f"[live] ytdub serve ở http://{host}:{port} · giọng {o.tts} · {'có' if token else 'không'} token"
         " · mở YouTube trên Chrome (đã cài extension)")
     usd_vnd = float(os.getenv("USD_VND", "26000"))  # tỉ giá để popup quy ra tiền Việt
-    web.run_app(make_app(translator, o, Path("work"), usd_vnd, token), host=host, port=port, print=None)
+    app = make_app(translator, o, Path("work"), usd_vnd, token, lookahead)
+    web.run_app(app, host=host, port=port, print=None)

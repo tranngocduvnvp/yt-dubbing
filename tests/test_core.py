@@ -363,3 +363,35 @@ def test_live_captions_from_extension_token_and_fallback(tmp_path, monkeypatch):
     assert ok["status"] == "ready" and ok["title"] == "T" and len(ok["windows"]) == 1
     assert (tmp_path / "abc" / "live" / "captions.json").exists()  # lần sau không cần gửi lại
     assert bad["status"] == "error" and "không có phụ đề" in bad["error"] and "not a bot" in bad["error"]
+
+
+def test_live_lookahead_whole_video_by_default_and_stops_when_tab_closed(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    from ytdub import live
+    from ytdub.pipeline import Options
+
+    async def idle(self):
+        return None
+
+    monkeypatch.setattr(live.LiveVideo, "_run", idle)
+
+    async def run():
+        out = {}
+        for la in (0.0, 120.0):
+            v = live.LiveVideo("abc", None, Options(), tmp_path, lookahead=la)
+            v.windows = [live.Window(k, [], k * 25.0, (k + 1) * 25.0) for k in range(40)]  # video ~17 phút
+            for w in v.windows[:12]:
+                w.state = "done"  # đã làm tới 300 s
+            v.playhead = 100.0  # đang pause ở giây 100
+            nxt = v._next_window()
+            out[la] = nxt.start if nxt else None
+            v.last_seen = time.time() - 300  # đóng tab 5 phút
+            out[f"{la}-away"] = v._next_window()
+        return out
+
+    out = asyncio.run(run())
+    assert out[0.0] == 300.0  # mặc định: pause vẫn làm tiếp phía sau, đoạn gần nhất trước
+    assert out[120.0] is None  # --lookahead 120: đã đi trước đủ 2 phút → chờ
+    assert out["0.0-away"] is None and out["120.0-away"] is None

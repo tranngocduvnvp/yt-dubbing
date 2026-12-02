@@ -52,6 +52,9 @@ def serve_main(argv: list[str]) -> None:
     p.add_argument("--sps", type=float, default=4.0)
     p.add_argument("--max-rate", type=int, default=35)
     p.add_argument("--port", type=int, default=8777)
+    p.add_argument("--lookahead", type=float, default=0,
+                   help="dịch + sinh giọng trước tối đa N giây so với chỗ đang xem (mặc định 0 = tới hết video, "
+                        "kể cả lúc pause; dùng Colab muốn đỡ tốn quota thì đặt vd 180)")
     p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 khi chạy trên VPS (bắt buộc kèm YTDUB_TOKEN)")
     a = p.parse_args(argv)
     token = os.getenv("YTDUB_TOKEN", "")
@@ -62,7 +65,7 @@ def serve_main(argv: list[str]) -> None:
         sys.exit("Thiếu OMNIVOICE_URL: chạy notebook colab/omnivoice_colab.ipynb rồi dán URL + token nó in ra vào .env")
     o = Options(voice=a.voice, sps=a.sps, max_rate=a.max_rate, tts=a.tts, omni_url=omni_url,
                 omni_token=os.getenv("OMNIVOICE_TOKEN", ""))
-    serve(make_translator(), o, host=a.host, port=a.port, token=token)
+    serve(make_translator(), o, host=a.host, port=a.port, token=token, lookahead=a.lookahead)
 
 
 def main() -> None:
