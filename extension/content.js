@@ -19,10 +19,11 @@
   let on = false; // video đang xem đã được bật thuyết minh chưa
   let data = null; // JSON /api/state gần nhất
   let segs = []; // câu đã xử lý, theo `at` tăng dần
-  const audioUrl = new Map(); // id câu → blob URL
+  const buffers = new Map(); // "id@tốc độ" → AudioBuffer giọng đã giải mã
   const fetching = new Set();
+  let segById = new Map();
   const played = new Set();
-  let cur = null; // { seg, el } câu đang phát
+  let cur = null; // { seg, buf, src, startedAt, paused, offset } câu đang phát
   let lastEnd = null; // { at, t }: mốc câu vừa nói xong + giờ video lúc nói xong (để câu sau nối tiếp khi giọng chậm)
   let lastT = null;
   let lastWall = 0;
@@ -181,36 +182,68 @@
   }
 
   // ---------- phát câu ----------
-  // MỘT luồng âm thanh mở suốt phiên xem: AudioContext cố định + một thẻ <audio> dùng lại cho mọi câu. Trước đây
-  // mỗi câu một new Audio() (24 kHz) → Chrome / PipeWire mở rồi đóng một luồng ra loa riêng ở đầu và cuối mỗi câu →
-  // đồng hồ âm thanh mà YouTube dùng để đồng bộ hình bị khựng → khung hình đứng một nhịp đúng lúc bắt đầu / hết câu.
+  // Phát bằng Web Audio thuần (AudioBufferSourceNode), KHÔNG dùng thẻ <audio>: Chrome coi thẻ <audio> đang phát là
+  // trình phát media thứ hai trong tab → đầu / cuối mỗi câu báo lại MPRIS cho desktop (mpris:length nhảy 0 ↔ độ dài
+  // video) → gnome-shell (cũng là compositor) vẽ lại bảng media → khung hình video khựng một nhịp. Web Audio không vào
+  // Media Session. Một AudioContext mở suốt phiên. Đổi tốc độ giữ cao độ: server kéo dãn (ffmpeg atempo, ?rate=).
   let actx = null;
-  let dubEl = null;
+  let gain = null;
   let audioWait = 0; // lúc bắt đầu chờ AudioContext chạy
-  function audioOut() {
+  const rateKey = () => Math.round((video()?.playbackRate || 1) * cfg.rate * 100) / 100;
+  const bufKey = (id, r = rateKey()) => `${id}@${r}`;
+
+  function audioCtx() {
     if (!actx) {
       actx = new AudioContext({ latencyHint: "playback" });
-      dubEl = new Audio();
-      dubEl.preservesPitch = true; // đổi tốc độ giọng không đổi cao độ
-      actx.createMediaElementSource(dubEl).connect(actx.destination);
+      gain = actx.createGain();
+      gain.gain.value = cfg.voice;
+      gain.connect(actx.destination);
     }
     if (actx.state === "suspended") actx.resume().catch(() => {});
-    return dubEl;
+    return actx;
   }
   function closeAudio() {
     if (actx) actx.close().catch(() => {});
     actx = null;
-    dubEl = null;
+    gain = null;
+    buffers.clear();
+  }
+
+  function startSource(offset) {
+    const c = cur;
+    const src = actx.createBufferSource();
+    src.buffer = c.buf;
+    src.connect(gain);
+    src.onended = () => {
+      if (cur !== c || c.src !== src || c.paused) return; // dừng do pause / tua → không tính là nói xong
+      cur = null;
+      lastEnd = { at: c.seg.at, t: video()?.currentTime ?? 0 };
+    };
+    src.start(0, Math.min(Math.max(offset, 0), c.buf.duration));
+    c.src = src;
+    c.startedAt = actx.currentTime - offset;
+    c.paused = false;
+  }
+
+  function pauseCur() {
+    if (!cur || cur.paused) return;
+    cur.paused = true;
+    cur.offset = actx.currentTime - cur.startedAt;
+    try {
+      cur.src.stop();
+    } catch {
+      /* đã dừng */
+    }
   }
 
   function stopCur() {
-    if (cur) cur.el.pause();
+    pauseCur();
     cur = null;
   }
 
-  function play(seg, offset) {
+  function play(seg, late) {
     const v = video();
-    const el = audioOut();
+    audioCtx();
     if (actx.state !== "running") {
       // vừa tạo / vừa resume → chờ một chút; quá 1.5 s vẫn chưa chạy = Chrome chặn tiếng vì trang chưa được bấm
       const now = performance.now();
@@ -219,23 +252,11 @@
       return;
     }
     audioWait = 0;
-    el.src = audioUrl.get(seg.id);
-    el.volume = cfg.voice;
-    el.playbackRate = v.playbackRate * cfg.rate;
-    if (offset > 0.15) el.currentTime = offset;
     played.add(seg.id);
-    cur = { seg, el };
-    el.onended = () => {
-      if (cur && cur.seg === seg) cur = null;
-      lastEnd = { at: seg.at, t: video()?.currentTime ?? 0 };
-    };
-    el.play().catch((e) => {
-      if (cur && cur.seg === seg) cur = null;
-      if (e.name === "NotAllowedError") {
-        needGesture = true;
-        played.delete(seg.id);
-      }
-    });
+    const buf = buffers.get(bufKey(seg.id));
+    if (!buf) return; // tốc độ vừa đổi → chờ buffer mới
+    cur = { seg, buf, src: null, startedAt: 0, paused: true, offset: 0 };
+    startSource(late > 0.15 ? late / (v.playbackRate || 1) : 0); // buffer đã kéo dãn theo tốc độ → giây thật
   }
 
   function onSeek(t) {
@@ -251,8 +272,6 @@
     closeAudio(); // tắt TM / đổi video → nhả luồng âm thanh
     restoreVolume();
     releaseHold();
-    for (const u of audioUrl.values()) URL.revokeObjectURL(u);
-    audioUrl.clear();
     fetching.clear();
     played.clear();
     segs = [];
@@ -280,7 +299,7 @@
   function setOn(flag) {
     if (!vid || flag === on) return;
     on = flag;
-    if (on) audioOut(); // mở luồng âm thanh ngay lúc bấm TM (cú bấm là thao tác người dùng → Chrome cho phát tiếng)
+    if (on) audioCtx(); // mở luồng âm thanh ngay lúc bấm TM (cú bấm là thao tác người dùng → Chrome cho phát tiếng)
     if (!on) {
       clear();
       player()?.classList.remove("ytdub-on");
@@ -307,7 +326,7 @@
     const w = data.windows.find((w) => w.start <= t + 0.3 && t + 0.3 < w.end);
     if (w && (w.state === "pending" || w.state === "running")) return "Đang dịch + tạo giọng…";
     const due = segs.find((s) => !played.has(s.id) && s.at <= t + 0.15 && t - s.at <= LATE_OK);
-    if (due && due.audio && !audioUrl.has(due.id)) return "Đang tải giọng…";
+    if (due && due.audio && !buffers.has(bufKey(due.id))) return "Đang tải giọng…";
     return "";
   }
 
@@ -319,17 +338,32 @@
   }
 
   function prefetch(t) {
+    const r = rateKey();
+    for (const k of buffers.keys()) {
+      const [id, kr] = k.split("@");
+      const sg = segById.get(id);
+      if (Number(kr) !== r || !sg || sg.at + sg.dur < t - 30) buffers.delete(k); // câu đã qua / tốc độ cũ
+    }
     for (const s of segs) {
       if (fetching.size >= MAX_FETCH) break;
-      if (!s.audio || audioUrl.has(s.id) || fetching.has(s.id)) continue;
+      const k = bufKey(s.id, r);
+      if (!s.audio || buffers.has(k) || fetching.has(k)) continue;
       if (s.at + s.dur < t - 1 || s.at > t + PREFETCH_S) continue;
-      fetching.add(s.id);
+      fetching.add(k);
       const v0 = vid;
-      api(`/api/audio?v=${v0}&id=${s.id}`, true).then((r) => {
-        fetching.delete(s.id);
-        if (!r.ok || v0 !== vid) return;
-        const bin = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0));
-        audioUrl.set(s.id, URL.createObjectURL(new Blob([bin], { type: "audio/wav" })));
+      api(`/api/audio?v=${v0}&id=${s.id}${r !== 1 ? `&rate=${r}` : ""}`, true).then(async (res) => {
+        try {
+          if (!res.ok || v0 !== vid) return;
+          const str = atob(res.b64);
+          const bin = new Uint8Array(str.length);
+          for (let i = 0; i < str.length; i++) bin[i] = str.charCodeAt(i);
+          const buf = await audioCtx().decodeAudioData(bin.buffer);
+          if (v0 === vid && actx) buffers.set(k, buf);
+        } catch {
+          /* giải mã hỏng → lần sau tải lại */
+        } finally {
+          fetching.delete(k);
+        }
       });
     }
   }
@@ -358,6 +392,7 @@
     serverMsg = "";
     data = r.json;
     segs = data.segments.slice().sort((a, b) => a.at - b.at);
+    segById = new Map(segs.map((s) => [s.id, s]));
     if (data.status === "need_captions") sendCaptions(v0);
   }
 
@@ -430,9 +465,8 @@
 
     // câu đang phát theo video
     if (cur) {
-      if (v.paused && !cur.el.paused) cur.el.pause();
-      if (!v.paused && cur.el.paused && !cur.el.ended && !needGesture) cur.el.play().catch(() => {});
-      if (cur.el.playbackRate !== v.playbackRate * cfg.rate) cur.el.playbackRate = v.playbackRate * cfg.rate;
+      if (v.paused) pauseCur();
+      else if (cur.paused && !needGesture && actx?.state === "running") startSource(cur.offset);
     }
     if (!cur && !v.paused && !needGesture) {
       for (const s of segs) {
@@ -444,7 +478,7 @@
           played.add(s.id); // trễ quá (vd vừa tua tới giữa câu) hoặc câu không có giọng → bỏ
           continue;
         }
-        if (!audioUrl.has(s.id)) break; // chưa tải xong → chờ (warmup dừng video nếu cần)
+        if (!buffers.has(bufKey(s.id))) break; // chưa tải xong → chờ (warmup dừng video nếu cần)
         play(s, queued ? 0 : t - s.at);
         break;
       }
@@ -482,7 +516,7 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync") {
       for (const [k, { newValue }] of Object.entries(changes)) if (k in cfg) cfg[k] = newValue;
-      if (cur && "voice" in changes) cur.el.volume = cfg.voice;
+      if (gain && "voice" in changes) gain.gain.value = cfg.voice;
     } else if (area === "local" && changes.dubVids && vid) {
       setOn(!!(changes.dubVids.newValue || {})[vid]); // bật / tắt cùng video ở tab khác
     }

@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import io
 import json
+import subprocess
 import os
 import time
 import wave
@@ -27,7 +28,7 @@ import aiohttp
 import numpy as np
 from aiohttp import web
 
-from . import bilingual, subs
+from . import audio, bilingual, subs
 from .models import Chunk, Segment, Word
 from .omnivoice import OmniVoiceError
 from .pipeline import Options, compute_slots, fit_segments, fit_segments_omni, log
@@ -311,6 +312,26 @@ class LiveVideo:
         }
 
 
+def stretched(path: Path, rate: float) -> Path:
+    """Bản kéo dãn tốc độ `rate` (giữ cao độ, ffmpeg atempo) của một câu, cache cạnh file gốc. Extension phát giọng
+    bằng Web Audio (không có preservesPitch) nên đổi tốc độ giọng / tốc độ video làm ở đây."""
+    out = path.with_name(f"{path.stem}@{rate:.2f}.wav")
+    if not out.exists():
+        chain, r = [], rate
+        while r > 2.0:  # atempo nhận 0.5–2 mỗi tầng
+            chain.append("atempo=2.0")
+            r /= 2.0
+        while r < 0.5:
+            chain.append("atempo=0.5")
+            r /= 0.5
+        chain.append(f"atempo={r:.4f}")
+        tmp = out.with_suffix(".tmp.wav")
+        subprocess.run([audio.ffmpeg_exe(), "-y", "-v", "error", "-i", str(path), "-filter:a", ",".join(chain),
+                        str(tmp)], check=True)
+        tmp.replace(out)
+    return out
+
+
 def _short(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"[:300]
 
@@ -378,6 +399,12 @@ def make_app(
         f = v.audio.get(request.query.get("id", ""))
         if f is None or not f.exists():
             raise web.HTTPNotFound()
+        try:
+            rate = min(4.0, max(0.25, float(request.query.get("rate") or 1)))
+        except ValueError:
+            raise web.HTTPBadRequest(text="rate") from None
+        if abs(rate - 1) > 0.005:
+            f = await asyncio.to_thread(stretched, f, rate)
         return web.Response(body=f.read_bytes(), content_type="audio/wav")
 
     app = web.Application(middlewares=[guard], client_max_size=32 * 1024**2)  # phụ đề video dài vài MB

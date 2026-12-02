@@ -81,10 +81,15 @@ Không cần tải video: mở youtube.com như bình thường, giọng Việt 
    giọng đi trước chỗ đang xem (~2 phút). Video đã bật được nhớ (gạch đỏ dưới TM) → mở lại tự thuyết minh; bấm TM lần
    nữa để tắt và quên video đó.
 
+Giọng Việt phát bằng Web Audio (một AudioContext mở suốt phiên), không dùng thẻ `<audio>`: Chrome coi thẻ `<audio>`
+là trình phát media thứ hai trong tab → mỗi đầu / cuối câu báo lại MPRIS cho desktop (`mpris:length` nhảy 0 ↔ độ dài
+video) → trên GNOME, gnome-shell (cũng là compositor) vẽ lại bảng media → khung hình video khựng một nhịp.
+
 Popup của extension:
 - bật / tắt thuyết minh video đang xem;
 - phụ đề: *Song ngữ* · *Việt* · *Anh* · *Tắt* (tắt thì hiện lại phụ đề gốc của YouTube nếu đang bật CC);
-- tốc độ giọng thuyết minh 0.75×–1.5× (nút − / +, bước 0.05): áp ngay, không phải sinh lại giọng. Nhanh hơn → nói
+- tốc độ giọng thuyết minh 0.75×–1.5× (nút − / +, bước 0.05): áp từ câu kế tiếp, server kéo dãn giữ cao độ (ffmpeg
+  `atempo`, cache), không phải sinh lại giọng. Nhanh hơn → nói
   xong sớm hơn; chậm hơn → câu sau chờ câu trước nói xong, đoạn nói dồn có thể trễ sau hình tối đa ~3 s (quá thì bỏ
   câu đó, tới chỗ ngừng là khớp lại);
 - âm lượng tiếng gốc khi bật thuyết minh (giữ cố định suốt video, cả giữa các câu), âm lượng giọng Việt;
