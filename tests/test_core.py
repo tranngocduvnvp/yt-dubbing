@@ -164,11 +164,21 @@ def test_fit_omni_forces_duration_only_when_over_slot(monkeypatch, tmp_path):
     monkeypatch.setattr(ov, "OmniVoiceTTS", FakeEngine)
     segs = [Segment(0, 0, 1, "a", "ngắn", slot=2.0), Segment(1, 2, 3, "b", "dài", slot=3.2),
             Segment(2, 6, 7, "c", "lệch", slot=2.0), Segment(3, 9, 9.5, "d", "", slot=1.0)]
-    asyncio.run(fit_segments_omni(segs, None, Options(sr=sr, max_rate=35), tmp_path))
-    assert calls[0] == [("ngắn", None), ("dài", 3.2), ("lệch", None)]  # chỉ câu tràn slot bị ép
+    asyncio.run(fit_segments_omni(segs, None, Options(sr=sr, max_rate=35, max_slow=0), tmp_path))
+    assert calls[0] == [("ngắn", None), ("dài", 3.2), ("lệch", None)]  # tắt đọc chậm: chỉ câu tràn slot bị ép
     assert segs[1].rate == 25 and abs(segs[1].dur - 3.2) < 0.05
     assert calls[1] == [("lệch", 2.0)] and segs[2].rate == 25  # ước lệch → sinh lại đúng slot
     assert segs[3].dur == 0
+
+    # mặc định (max_slow 25): câu ngắn hẳn so với slot → đọc chậm lại tối đa 25 % (≤ 90 % slot) cho đỡ im lặng
+    calls.clear()
+    segs = [Segment(0, 0, 1, "a", "ngắn", slot=2.0), Segment(1, 2, 3, "b", "dài", slot=3.2),
+            Segment(2, 6, 7, "c", "lệch", slot=1.3)]
+    asyncio.run(fit_segments_omni(segs, None, Options(sr=sr, max_rate=35), tmp_path))
+    assert [t for t, _ in calls[0]] == ["ngắn", "dài", "lệch"]
+    assert np.allclose([d for _, d in calls[0]], [1.25, 3.2, 1.17])
+    assert segs[0].rate == -20 and abs(segs[0].dur - 1.25) < 0.05
+    assert segs[2].rate == -15 and segs[2].dur <= 1.3  # trần 90 % slot
 
 
 def test_bilingual_ass_vi_above_en_bold_bigger_no_overlap(tmp_path):

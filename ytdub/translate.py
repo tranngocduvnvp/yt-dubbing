@@ -38,20 +38,23 @@ SYSTEM_TRANSLATE = """Bạn là biên dịch viên thuyết minh video từ ti�
 Đầu vào là JSON gồm các câu tiếng Anh liên tiếp ("items"), mỗi câu có:
 - id
 - en: MỘT câu hoàn chỉnh, thường từ nhận dạng giọng nói tự động nên có thể nghe sai
-- syl: số âm tiết tiếng Việt tối đa đọc kịp trong thời lượng của câu
+- syl_min, syl_max: khoảng số âm tiết tiếng Việt để đọc vừa khít thời lượng của câu gốc
 
 Nhiệm vụ:
 1. Dịch TỪNG câu thành một câu tiếng Việt văn nói, trọn vẹn, tự nhiên, kiểu thuyết minh truyền hình, có dấu câu cuối.
 2. Bản dịch của mục nào chỉ chứa nội dung của đúng mục đó: KHÔNG đẩy phần còn lại sang mục sau, KHÔNG kéo ý của mục
    trước / sau vào.
-3. Số âm tiết bản dịch (đếm theo dấu cách) KHÔNG vượt syl. Thà lược ý phụ và từ đệm còn hơn để câu dài.
+3. Số âm tiết bản dịch (đếm theo dấu cách) PHẢI nằm trong [syl_min, syl_max] — dịch quá ngắn thì giọng nói xong sớm
+   rồi im lặng, lệch hình. Ngắn hơn syl_min thì dịch đầy đủ, tự nhiên hơn (giữ trọn ý, thêm từ nối kiểu văn nói, diễn
+   giải rõ) — không thêm ý mới. Dài hơn syl_max thì lược từ đệm, ý phụ.
 4. Sửa lỗi nghe sai theo ngữ cảnh (vd "pfka" → Kafka). Giữ nguyên tên riêng, thương hiệu, thuật ngữ kỹ thuật quen dùng.
 5. Phần "context" (nếu có) là các câu ngay trước, chỉ để hiểu mạch, không dịch.
 
 Chỉ trả về JSON dạng: {"items": [{"id": 0, "vi": "..."}, {"id": 1, "vi": "..."}]}"""
 
 SYSTEM_PLAIN = """Dịch từng đoạn phụ đề tiếng Anh sau sang tiếng Việt văn nói, kiểu thuyết minh.
-Mỗi mục có id, en, syl (số âm tiết tối đa, đếm theo dấu cách). Không vượt syl; sửa lỗi nghe sai theo ngữ cảnh.
+Mỗi mục có id, en, syl_min, syl_max (khoảng số âm tiết, đếm theo dấu cách). Giữ trong khoảng đó; sửa lỗi nghe sai
+theo ngữ cảnh.
 Chỉ trả về JSON dạng: {"items": [{"id": 0, "vi": "..."}]}"""
 
 SYSTEM_SHORTEN = """Các câu thuyết minh tiếng Việt sau đọc không kịp thời lượng của cảnh.
@@ -218,8 +221,9 @@ class Translator:
         self, sents: list[list[Chunk]], context: list[str], sps: float, title: str
     ) -> list[str]:
         items = [
-            {"id": k, "en": " ".join(c.text for c in g), "syl": max(2, round(sum(c.slot for c in g) * sps))}
+            {"id": k, "en": " ".join(c.text for c in g), "syl_min": round(b * 0.85), "syl_max": b}
             for k, g in enumerate(sents)
+            for b in [max(2, round(sum(c.slot for c in g) * sps))]
         ]
         data = await self._json(SYSTEM_TRANSLATE, {"video_title": title, "context": context, "items": items})
         got = _items(data)

@@ -40,6 +40,24 @@ def make_translator() -> Translator:
     )
 
 
+def resolve_sps(o: Options, given: float | None) -> None:
+    """--sps không đặt → giọng OmniVoice: đo tốc độ đọc thật của giọng (lưu theo giọng ở .cache/voice_sps.json);
+    edge-tts: 4.0 (đo của HoaiMy). Đo không được (OmniVoice chưa chạy) → 4.0."""
+    if given is not None:
+        o.sps = given
+        return
+    o.sps = 4.0
+    if o.tts != "omnivoice":
+        return
+    from .pipeline import omni_voice_sps
+
+    try:
+        o.sps = asyncio.run(omni_voice_sps(o, Path(".cache/voice_sps.json")))
+        log(f"[tts] giọng OmniVoice đọc {o.sps} âm tiết/giây → ngân sách dịch theo tốc độ này")
+    except Exception as e:  # OmniVoice chưa bật / sai token
+        log(f"[tts] chưa đo được tốc độ giọng OmniVoice ({str(e)[:120]}) → tạm dùng 4.0 âm tiết/giây")
+
+
 def serve_main(argv: list[str]) -> None:
     """ytdub serve — server cục bộ cho extension Chrome (thuyết minh trực tiếp khi xem YouTube)."""
     from .live import serve
@@ -49,8 +67,11 @@ def serve_main(argv: list[str]) -> None:
     p.add_argument("--tts", choices=["edge", "omnivoice"], default="omnivoice" if omni_url else "edge",
                    help="mặc định omnivoice nếu .env có OMNIVOICE_URL, không thì edge")
     p.add_argument("--voice", default="vi-VN-HoaiMyNeural", help="(edge) giọng edge-tts")
-    p.add_argument("--sps", type=float, default=4.0)
+    p.add_argument("--sps", type=float, default=None,
+                   help="âm tiết/giây của giọng (mặc định: đo tự động giọng OmniVoice; edge-tts 4.0)")
     p.add_argument("--max-rate", type=int, default=35)
+    p.add_argument("--max-slow", type=int, default=25,
+                   help="(OmniVoice) câu ngắn hơn câu gốc → đọc chậm lại tối đa N%% để lấp thời lượng (0 = tắt)")
     p.add_argument("--port", type=int, default=8777)
     p.add_argument("--lookahead", type=float, default=300,
                    help="dịch + sinh giọng trước tối đa N giây so với chỗ đang xem, kể cả lúc pause "
@@ -63,8 +84,9 @@ def serve_main(argv: list[str]) -> None:
                  "python -c \"import secrets; print(secrets.token_urlsafe(24))\"")
     if a.tts == "omnivoice" and not omni_url:
         sys.exit("Thiếu OMNIVOICE_URL: chạy notebook colab/omnivoice_colab.ipynb rồi dán URL + token nó in ra vào .env")
-    o = Options(voice=a.voice, sps=a.sps, max_rate=a.max_rate, tts=a.tts, omni_url=omni_url,
+    o = Options(voice=a.voice, max_rate=a.max_rate, max_slow=a.max_slow, tts=a.tts, omni_url=omni_url,
                 omni_token=os.getenv("OMNIVOICE_TOKEN", ""))
+    resolve_sps(o, a.sps)
     serve(make_translator(), o, host=a.host, port=a.port, token=token, lookahead=a.lookahead)
 
 
@@ -81,8 +103,11 @@ def main() -> None:
     p.add_argument("--tts", choices=["edge", "omnivoice"], default=os.getenv("TTS_ENGINE", "edge"),
                    help="edge = edge-tts miễn phí; omnivoice = server OmniVoice (Colab GPU, OMNIVOICE_URL)")
     p.add_argument("--voice", default="vi-VN-HoaiMyNeural", help="(edge) vi-VN-HoaiMyNeural (nữ) | vi-VN-NamMinhNeural (nam)")
-    p.add_argument("--sps", type=float, default=4.0, help="âm tiết/giây của giọng ở rate +0%%")
+    p.add_argument("--sps", type=float, default=None,
+                   help="âm tiết/giây của giọng (mặc định: đo tự động giọng OmniVoice; edge-tts 4.0)")
     p.add_argument("--max-rate", type=int, default=35, help="trần tăng tốc edge-tts (%%)")
+    p.add_argument("--max-slow", type=int, default=25,
+                   help="(OmniVoice) câu ngắn hơn câu gốc → đọc chậm lại tối đa N%% để lấp thời lượng (0 = tắt)")
     p.add_argument("--until", type=float, help="chỉ làm N giây đầu (thử nhanh)")
     p.add_argument("--max-height", type=int, default=720)
     p.add_argument("--orig-volume", type=float, default=1.0, help="âm lượng tiếng gốc (0 = tắt hẳn)")
@@ -108,8 +133,8 @@ def main() -> None:
     translator = make_translator()
     o = Options(
         voice=a.voice,
-        sps=a.sps,
         max_rate=a.max_rate,
+        max_slow=a.max_slow,
         until=a.until,
         max_height=a.max_height,
         orig_volume=a.orig_volume,
@@ -121,6 +146,7 @@ def main() -> None:
         omni_url=omni_url,
         omni_token=os.getenv("OMNIVOICE_TOKEN", ""),
     )
+    resolve_sps(o, a.sps)
     try:
         result = asyncio.run(dub(a.url, out, workdir, translator, o, info))
     except OmniVoiceError as e:

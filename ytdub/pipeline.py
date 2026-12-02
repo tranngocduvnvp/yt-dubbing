@@ -30,6 +30,8 @@ class Options:
     voice: str = "vi-VN-HoaiMyNeural"
     sps: float = 4.0  # âm tiết / giây giọng edge-tts ở rate +0% (đo HoaiMy ≈ 4.0)
     max_rate: int = 35  # trần tăng tốc edge-tts (%)
+    max_slow: int = 25  # (OmniVoice) câu ngắn hơn câu gốc → đọc chậm lại tối đa bấy nhiêu % để lấp gần kín
+    fill: float = 0.9  # (OmniVoice) lấp tới bấy nhiêu phần thời lượng câu gốc khi đọc chậm lại
     shorten_ratio: float = 1.3  # dài hơn slot bao nhiêu lần thì nhờ LLM rút gọn
     sr: int = 24000
     tts_concurrency: int = 2  # edge-tts dễ từ chối khi gọi dồn
@@ -114,7 +116,13 @@ async def fit_segments_omni(segs: list[Segment], translator: Translator | None, 
 
     def target(s: Segment, natural: float) -> float | None:
         if natural <= s.slot:
-            return None
+            # ngắn hơn hẳn câu gốc (giọng mẫu đọc nhanh / bản dịch gọn) → đọc chậm lại tối đa max_slow % cho lấp
+            # gần kín thời lượng, đỡ cảnh nói xong rồi im 2–3 s chờ hình
+            t = min(s.slot * o.fill, natural * (1 + o.max_slow / 100))
+            if t - natural < 0.15:
+                return None
+            s.rate = round((natural / t - 1) * 100)  # âm = chậm lại
+            return t
         t = max(s.slot, natural / (1 + o.max_rate / 100))
         s.rate = round((natural / t - 1) * 100)
         return t
@@ -137,12 +145,13 @@ async def fit_segments_omni(segs: list[Segment], translator: Translator | None, 
         for s in live:
             s.rate = 0
         durs = [target(s, est[s.id]) if est[s.id] else None for s in live]
-        log(f"[fit] {sum(d is not None for d in durs)} câu ép độ dài cho vừa slot")
+        log(f"[fit] {sum(s.rate > 0 for s in live)} câu đọc nhanh hơn cho vừa slot · "
+            f"{sum(s.rate < 0 for s in live)} câu đọc chậm lại cho lấp thời lượng")
         for s, x in zip(live, await eng.synth([(s.vi, d) for s, d in zip(live, durs, strict=True)]), strict=True):
             s.audio = audio.trim_silence(x, o.sr)
             s.dur = len(s.audio) / o.sr
 
-        over = [s for s in live if s.dur > s.slot + 0.05 and s.rate < o.max_rate]
+        over = [s for s in live if s.dur > s.slot + 0.05 and 0 <= s.rate < o.max_rate]
         if over:
             log(f"[fit] {len(over)} câu ước lượng lệch, còn tràn slot → sinh lại với độ dài ép")
             natural = {s.id: s.dur * (1 + s.rate / 100) for s in over}
@@ -150,6 +159,35 @@ async def fit_segments_omni(segs: list[Segment], translator: Translator | None, 
             for s, x in zip(over, await eng.synth(redo), strict=True):
                 s.audio = audio.trim_silence(x, o.sr)
                 s.dur = len(s.audio) / o.sr
+
+
+VOICE_SAMPLES = [
+    "Xin chào các bạn, hôm nay chúng ta sẽ tìm hiểu cách hệ thống này hoạt động.",
+    "Đầu tiên, dữ liệu được gửi lên máy chủ và xử lý theo từng phần nhỏ.",
+    "Kết quả cho thấy tốc độ tăng gần gấp đôi so với cách làm cũ.",
+    "Nếu bạn chưa thấy tính năng này, hãy cập nhật lên phiên bản mới nhất.",
+    "Điều quan trọng là phải kiểm tra kỹ trước khi đưa vào sử dụng thực tế.",
+    "Vậy tại sao cách này lại hiệu quả đến vậy?",
+]
+
+
+async def omni_voice_sps(o: Options, cache: Path) -> float:
+    """Tốc độ đọc tự nhiên (âm tiết / giây) của giọng OmniVoice đang chạy: sinh thật vài câu mẫu, cắt lặng, đo.
+    OmniVoice bắt chước cả nhịp nói của giọng mẫu (giọng mẫu đọc nhanh → ~5 âm tiết/giây) — dùng 4.0 cố định thì LLM
+    dịch quá ngắn, giọng nói xong sớm 2–3 s rồi im chờ câu sau. Kết quả lưu theo voice_id ở `cache` (json)."""
+    from .omnivoice import OmniVoiceTTS
+
+    known = json.loads(cache.read_text("utf-8")) if cache.exists() else {}
+    async with OmniVoiceTTS(o.omni_url, o.omni_token, cache.parent / "voice_cal", o.sr) as eng:
+        if eng.voice_id in known:
+            return known[eng.voice_id]
+        waves = await eng.synth([(t, None) for t in VOICE_SAMPLES])
+        secs = sum(len(audio.trim_silence(x, o.sr)) for x in waves) / o.sr
+        sps = round(sum(len(t.split()) for t in VOICE_SAMPLES) / secs, 2)
+        known[eng.voice_id] = sps
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(known), "utf-8")
+    return sps
 
 
 def place(segs: list[Segment], total: float | None, sr: int, gap: float = 0.08) -> np.ndarray:

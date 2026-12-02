@@ -58,7 +58,13 @@ Chạy lại cùng video không tốn thêm tiền: kết quả LLM cache ở `.
 
 Khác edge-tts ở bước khớp: server trả trước độ dài đọc tự nhiên của từng câu (không tốn GPU) → câu tràn slot được
 rút gọn bằng LLM rồi **ép đúng độ dài** (`duration` của OmniVoice, tối đa nhanh hơn `--max-rate` %) ngay lần sinh
-đầu; câu vừa slot đọc tự nhiên. Audio cache ở `work/<id>/tts_cache/` theo giọng + câu.
+đầu; câu ngắn hẳn so với slot thì **đọc chậm lại** (tối đa `--max-slow` %, mặc định 25, lấp tới ~90 % slot) cho đỡ
+cảnh nói xong rồi im chờ hình. Audio cache ở `work/<id>/tts_cache/` theo giọng + câu.
+
+**Tốc độ giọng tự đo:** OmniVoice bắt chước cả nhịp nói của giọng mẫu (giọng mẫu đọc nhanh → ~5–6 âm tiết/giây, không
+phải 4.0 như HoaiMy). Không đặt `--sps` thì lúc khởi động ytdub sinh thật 6 câu mẫu (~5 s GPU), cắt lặng, đo âm tiết /
+giây rồi dùng làm ngân sách dịch; lưu theo giọng ở `.cache/voice_sps.json` (đổi giọng mẫu → tự đo lại). LLM được giao
+khoảng âm tiết `[85 %, 100 %]` của ngân sách thay vì chỉ một mức trần (trước đây nó chỉ dùng ~60 %, giọng xong sớm 2–3 s).
 Đo trên RTX 5060 Ti: video 10 phút (104 câu) sinh giọng ~2 phút, model chiếm ~6.3 GB VRAM; T4 chậm hơn.
 Colab ngắt / sai token → ytdub báo một dòng `[lỗi] …`, Run all lại notebook rồi dán URL mới.
 Sửa server (`colab/omnivoice_server.py`) xong thì `python colab/build_notebook.py` để cập nhật notebook.

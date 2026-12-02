@@ -187,7 +187,7 @@ class LiveVideo:
         o = self.o
         # giọng OmniVoice chọn trên Colab, không biết được khi Colab tắt → khoá chung "omnivoice"
         voice = "omnivoice" if o.tts == "omnivoice" else o.voice
-        raw = json.dumps(["v2", voice, o.sps, o.max_rate, round(w.end, 2),  # v2: dịch theo câu trọn vẹn
+        raw = json.dumps(["v3", voice, o.sps, o.max_rate, o.max_slow, round(w.end, 2),  # v3: lấp thời lượng câu
                           [(c.start, c.end, c.text) for c in w.chunks]])
         return f"w{w.idx:03d}_" + hashlib.sha1(raw.encode()).hexdigest()[:12]
 
