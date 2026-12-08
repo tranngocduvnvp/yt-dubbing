@@ -46,6 +46,7 @@ class Options:
     omni_url: str = ""
     omni_token: str = ""
     subs: bool = True  # đốt phụ đề song ngữ (Việt trên, Anh dưới) vào hình
+    lang: str = "en"  # ngôn ngữ gốc của video (en: phụ đề YouTube; khác: nghe bằng Whisper)
 
 
 def log(msg: str) -> None:
@@ -93,7 +94,7 @@ async def fit_segments(segs: list[Segment], translator: Translator | None, o: Op
     long = [s for s in segs if s.dur > s.slot * o.shorten_ratio]
     if long and translator:
         log(f"[fit] {len(long)} câu dài hơn slot > {o.shorten_ratio}x → nhờ LLM rút gọn")
-        await translator.shorten(long, o.sps)
+        await translator.shorten(long, o.sps, lang=o.lang)
         await asyncio.gather(*(render(s, 0) for s in long if s.shortened))
 
     for _ in range(2):
@@ -138,7 +139,7 @@ async def fit_segments_omni(segs: list[Segment], translator: Translator | None, 
         long = [s for s in live if est[s.id] and est[s.id] > s.slot * o.shorten_ratio]
         if long and translator:
             log(f"[fit] {len(long)} câu dài hơn slot > {o.shorten_ratio}x → nhờ LLM rút gọn")
-            await translator.shorten(long, o.sps)
+            await translator.shorten(long, o.sps, lang=o.lang)
             redo = [s for s in long if s.shortened]
             est.update(zip((s.id for s in redo), await eng.estimate([s.vi for s in redo]), strict=True))
 

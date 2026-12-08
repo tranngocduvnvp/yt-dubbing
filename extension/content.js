@@ -2,7 +2,8 @@
 // Server `ytdub serve` dịch + sinh giọng đi trước chỗ đang xem; script này chỉ hỏi trạng thái, tải audio từng câu
 // và phát đúng mốc `at` của câu theo video.currentTime (tua / dừng / đổi tốc độ đều theo video).
 // Mặc định TẮT: chỉ video nào người dùng bấm nút "TM" (trên thanh điều khiển player hoặc popup) mới thuyết minh;
-// danh sách video đã bật nhớ ở chrome.storage.local → mở lại video đó tự chạy tiếp (đã lưu sẵn ở server).
+// danh sách video đã bật nhớ ở chrome.storage.local (qua background — content script không được đọc storage.local,
+// nơi cất token server) → mở lại video đó tự chạy tiếp (đã lưu sẵn ở server).
 (() => {
   const POLL_MS = 1500;
   const TICK_MS = 100;
@@ -11,7 +12,6 @@
   const LATE_OK = 1.0; // trễ ≤ 1 s so với mốc câu → vẫn phát (bắt đầu giữa chừng cho khớp), trễ hơn → bỏ câu
   const MAX_HOLD_MS = 45000; // dừng video chờ warmup tối đa 45 s
   const MAX_DRIFT = 3.0; // giọng chậm hơn video (tốc độ < 1×) → câu sau chờ câu trước nói xong, trễ tối đa 3 s
-  const MAX_VIDS = 500;
 
   // subMode: both | vi | en | off · rate: tốc độ giọng thuyết minh so với tốc độ video
   let cfg = { subMode: "both", duck: 0.25, voice: 1.0, rate: 1.0 };
@@ -289,14 +289,14 @@
     vid = newVid;
     on = false;
     if (!vid) return;
-    chrome.storage.local.get({ dubVids: {} }, ({ dubVids }) => {
-      if (vid !== newVid) return;
-      on = !!dubVids[vid]; // video đã bật thuyết minh lần trước → tự chạy tiếp
+    chrome.runtime.sendMessage({ type: "vid-get", vid }, (was) => {
+      if (chrome.runtime.lastError || vid !== newVid) return;
+      on = !!was; // video đã bật thuyết minh lần trước → tự chạy tiếp
       if (on) poll();
     });
   }
 
-  function setOn(flag) {
+  function setOn(flag, save = true) {
     if (!vid || flag === on) return;
     on = flag;
     if (on) audioCtx(); // mở luồng âm thanh ngay lúc bấm TM (cú bấm là thao tác người dùng → Chrome cho phát tiếng)
@@ -306,17 +306,7 @@
     } else {
       poll();
     }
-    const id = vid;
-    chrome.storage.local.get({ dubVids: {} }, ({ dubVids }) => {
-      if (flag) dubVids[id] = Date.now();
-      else delete dubVids[id];
-      const keys = Object.keys(dubVids);
-      if (keys.length > MAX_VIDS) {
-        keys.sort((a, b) => dubVids[a] - dubVids[b]);
-        for (const k of keys.slice(0, keys.length - MAX_VIDS)) delete dubVids[k];
-      }
-      chrome.storage.local.set({ dubVids });
-    });
+    if (save) chrome.runtime.sendMessage({ type: "vid-set", vid, on: flag }, () => void chrome.runtime.lastError);
   }
 
   // ---------- chờ warmup: dừng video khi câu sắp tới chưa có giọng ----------
@@ -517,14 +507,14 @@
     if (area === "sync") {
       for (const [k, { newValue }] of Object.entries(changes)) if (k in cfg) cfg[k] = newValue;
       if (gain && "voice" in changes) gain.gain.value = cfg.voice;
-    } else if (area === "local" && changes.dubVids && vid) {
-      setOn(!!(changes.dubVids.newValue || {})[vid]); // bật / tắt cùng video ở tab khác
     }
   });
   // popup hỏi / bật / tắt video đang xem ở tab này
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg.type === "get") reply({ vid, on });
-    else if (msg.type === "set") {
+    else if (msg.type === "vid-changed") {
+      if (msg.vid === vid) setOn(msg.on, false); // bật / tắt cùng video ở tab khác
+    } else if (msg.type === "set") {
       setOn(msg.on);
       reply({ vid, on });
     }

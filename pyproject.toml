@@ -1,6 +1,6 @@
 [project]
 name = "ytdub"
-version = "0.1.0"
+version = "0.2.0"
 description = "Thuyết minh video YouTube Anh → Việt: phụ đề YouTube → Qwen dịch → edge-tts, khớp khung hình"
 requires-python = ">=3.10"
 dependencies = [
@@ -11,13 +11,25 @@ dependencies = [
     "imageio-ffmpeg>=0.5",
     "python-dotenv>=1.0",
     "aiohttp>=3.9",
+    "curl_cffi>=0.11",  # yt-dlp giả trình duyệt khi tải TikTok / Douyin (không có thì bị 403)
+    "secretstorage>=3.3; sys_platform == 'linux'",  # yt-dlp giải mã cookie Chrome trên Linux (Douyin)
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# ứng dụng desktop: Windows dùng WebView2 có sẵn; Linux dùng Qt WebEngine (cài qua pip, không cần gói hệ thống)
+desktop = [
+    "pywebview>=5.0",
+    "pywebview[qt]>=5.0; sys_platform == 'linux'",
+]
+build = ["pyinstaller>=6.6", "pillow>=10"]
 
 [project.scripts]
 ytdub = "ytdub.cli:main"
+ytdub-app = "ytdub.desktop.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ytdub"]
 
 [build-system]
 requires = ["hatchling"]

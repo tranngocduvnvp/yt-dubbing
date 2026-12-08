@@ -62,6 +62,32 @@ Mỗi mục có id, en (câu gốc), vi (bản dịch hiện tại, quá dài), 
 Viết lại vi ngắn gọn hơn: giữ ý chính, bỏ ý phụ và từ đệm, KHÔNG vượt syl âm tiết, vẫn tự nhiên.
 Chỉ trả về JSON dạng: {"items": [{"id": 0, "vi": "..."}]}"""
 
+LANG_NAMES = {"en": "tiếng Anh", "zh": "tiếng Trung", "ja": "tiếng Nhật", "ko": "tiếng Hàn", "fr": "tiếng Pháp",
+              "de": "tiếng Đức", "es": "tiếng Tây Ban Nha", "ru": "tiếng Nga", "th": "tiếng Thái",
+              "yue": "tiếng Quảng Đông"}
+NO_SPACE = {"zh", "ja", "yue", "th"}
+_EXTRA = {
+    "zh": "\nTên người, địa danh Trung Quốc: viết âm Hán Việt (北京 → Bắc Kinh, 李明 → Lý Minh). Chữ gốc do máy nghe "
+          "nên có thể sai chữ đồng âm (老固 → 牢固): sửa theo ngữ cảnh trước khi dịch.",
+    "ja": "\nTên riêng tiếng Nhật: phiên âm Latin (東京 → Tokyo). Chữ gốc do máy nghe nên có thể sai: sửa theo ngữ cảnh.",
+}
+
+
+def for_lang(system: str, lang: str) -> str:
+    """Prompt cho ngôn ngữ gốc `lang`. Tiếng Anh giữ nguyên prompt (cache cũ vẫn dùng được)."""
+    if lang == "en":
+        return system
+    name = LANG_NAMES.get(lang, f"ngôn ngữ gốc (mã {lang})")
+    out = system.replace("tiếng Anh", name)
+    if lang in NO_SPACE:
+        out = out.replace("thiếu dấu câu", "thiếu hoặc sai dấu câu, có khi cắt giữa một từ")
+    return out + _EXTRA.get(lang, "")
+
+
+def join_text(parts: list[str], lang: str = "en") -> str:
+    return ("" if lang in NO_SPACE else " ").join(parts)
+
+
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 
@@ -72,23 +98,23 @@ def syllables(text: str) -> int:
 MAX_SENTENCE_S = 25.0  # câu dài hơn → tự tách ở khoảng ngừng dài nhất (LLM quên tách)
 
 
-def split_sentences(chunks: list[Chunk], ends: set[int]) -> list[list[Chunk]]:
+def split_sentences(chunks: list[Chunk], ends: set[int], max_s: float = MAX_SENTENCE_S) -> list[list[Chunk]]:
     """Nhóm chunk thành câu theo `ends` (id chunk cuối câu); chunk cuối cùng luôn kết thúc câu."""
     out: list[list[Chunk]] = []
     cur: list[Chunk] = []
     for i, c in enumerate(chunks):
         cur.append(c)
         if c.id in ends or i == len(chunks) - 1:
-            out.extend(_cap_length(cur))
+            out.extend(_cap_length(cur, max_s))
             cur = []
     return out
 
 
-def _cap_length(group: list[Chunk]) -> list[list[Chunk]]:
-    if len(group) < 2 or group[-1].end - group[0].start <= MAX_SENTENCE_S:
+def _cap_length(group: list[Chunk], max_s: float = MAX_SENTENCE_S) -> list[list[Chunk]]:
+    if len(group) < 2 or group[-1].end - group[0].start <= max_s:
         return [group]
     k = max(range(1, len(group)), key=lambda k: group[k].start - group[k - 1].end)
-    return _cap_length(group[:k]) + _cap_length(group[k:])
+    return _cap_length(group[:k], max_s) + _cap_length(group[k:], max_s)
 
 
 def fallback_ends(chunks: list[Chunk]) -> set[int]:
@@ -156,7 +182,7 @@ class Translator:
             cpath.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
         return data
 
-    async def sentence_ends(self, chunks: list[Chunk], title: str = "", overlap: int = 8) -> set[int]:
+    async def sentence_ends(self, chunks: list[Chunk], title: str = "", overlap: int = 8, lang: str = "en") -> set[int]:
         """Id chunk kết thúc câu. Lô ~60 chunk chạy song song, mỗi lô thấy thêm `overlap` chunk hai đầu; ranh giới
         trong phần chính của lô nào thì lấy theo lô đó."""
         if not chunks:
@@ -174,7 +200,7 @@ class Translator:
                 "chunks": [{"id": c.id, "en": c.text, "t": round(c.start, 1)} for c in seen],
             }
             try:
-                data = await self._json(SYSTEM_SENTENCES, payload, wide)
+                data = await self._json(for_lang(SYSTEM_SENTENCES, lang), payload, wide)
                 got = {int(x) for x in data.get("ends") or [] if str(x).lstrip("-").isdigit()}
             except Exception:  # LLM trả rác / lỗi mạng → đoán theo dấu câu + chỗ ngừng
                 got = set()
@@ -195,21 +221,23 @@ class Translator:
         title: str = "",
         ends: set[int] | None = None,
         context: list[str] | None = None,
+        lang: str = "en",
     ) -> list[Segment]:
         """Chunk → câu (theo `ends`, không có thì hỏi LLM) → dịch từng câu. Lô ~30 câu chạy song song."""
         if not chunks:
             return []
         if ends is None:
-            ends = await self.sentence_ends(chunks, title)
-        sents = split_sentences(chunks, ends)
+            ends = await self.sentence_ends(chunks, title, lang=lang)
+        # chữ do Whisper nghe: câu viết liền dễ bị gộp rất dài → giới hạn ngắn hơn cho phụ đề gọn
+        sents = split_sentences(chunks, ends, MAX_SENTENCE_S if lang == "en" else 14.0)
         batches = [sents[i : i + 30] for i in range(0, len(sents), 30)]
-        ctxs = [(context or []) if i == 0 else [" ".join(c.text for c in g) for g in batches[i - 1][-2:]]
+        ctxs = [(context or []) if i == 0 else [join_text([c.text for c in g], lang) for g in batches[i - 1][-2:]]
                 for i in range(len(batches))]
         results = await asyncio.gather(
-            *(self._translate_sentences(b, ctx, sps, title) for b, ctx in zip(batches, ctxs, strict=True))
+            *(self._translate_sentences(b, ctx, sps, title, lang) for b, ctx in zip(batches, ctxs, strict=True))
         )
         segs = [
-            Segment(0, g[0].start, g[-1].end, " ".join(c.text for c in g), vi, [c.id for c in g])
+            Segment(0, g[0].start, g[-1].end, join_text([c.text for c in g], lang), vi, [c.id for c in g])
             for b, vis in zip(batches, results, strict=True)
             for g, vi in zip(b, vis, strict=True)
         ]
@@ -218,26 +246,27 @@ class Translator:
         return segs
 
     async def _translate_sentences(
-        self, sents: list[list[Chunk]], context: list[str], sps: float, title: str
+        self, sents: list[list[Chunk]], context: list[str], sps: float, title: str, lang: str = "en"
     ) -> list[str]:
         items = [
-            {"id": k, "en": " ".join(c.text for c in g), "syl_min": round(b * 0.85), "syl_max": b}
+            {"id": k, "en": join_text([c.text for c in g], lang), "syl_min": round(b * 0.85), "syl_max": b}
             for k, g in enumerate(sents)
             for b in [max(2, round(sum(c.slot for c in g) * sps))]
         ]
-        data = await self._json(SYSTEM_TRANSLATE, {"video_title": title, "context": context, "items": items})
+        data = await self._json(for_lang(SYSTEM_TRANSLATE, lang),
+                                {"video_title": title, "context": context, "items": items})
         got = _items(data)
         missing = [it for it in items if not got.get(it["id"])]
         if missing:  # LLM bỏ sót câu → dịch riêng các câu đó
-            got.update(_items(await self._json(SYSTEM_PLAIN, {"items": missing})))
+            got.update(_items(await self._json(for_lang(SYSTEM_PLAIN, lang), {"items": missing})))
         return [got.get(it["id"]) or it["en"] for it in items]
 
-    async def shorten(self, segs: list[Segment], sps: float, factor: float = 0.85) -> None:
+    async def shorten(self, segs: list[Segment], sps: float, factor: float = 0.85, lang: str = "en") -> None:
         """Rút gọn bản dịch của các câu đọc quá dài so với slot (sửa tại chỗ)."""
         for i in range(0, len(segs), 40):
             part = segs[i : i + 40]
             data = await self._json(
-                SYSTEM_SHORTEN,
+                for_lang(SYSTEM_SHORTEN, lang),
                 {
                     "items": [
                         {"id": s.id, "en": s.en, "vi": s.vi, "syl": max(2, int(s.slot * sps * factor))} for s in part

@@ -10,7 +10,7 @@ import re
 
 from .models import Chunk, Word
 
-SENT_END = re.compile(r"[.!?…][\"'”’)\]]*$")
+SENT_END = re.compile(r"[.!?…。！？][\"'”’)\]」』]*$")
 _SPEAKER = {">>", "-", "–", "—"}
 
 

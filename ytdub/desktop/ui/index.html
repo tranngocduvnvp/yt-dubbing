@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ytdub — Thuyết minh YouTube</title>
+  <link rel="stylesheet" href="/app/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M12 9.5v13l10-6.5z" fill="#fff"/><path d="M24.5 11.5c1.2 1.3 1.9 2.9 1.9 4.5s-.7 3.2-1.9 4.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" opacity=".85"/><defs><linearGradient id="lg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#ff4d4d"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient></defs></svg>
+      </div>
+      <div>
+        <div class="brand-name">ytdub</div>
+        <div class="brand-sub">Thuyết minh YouTube</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <button data-page="home" class="active"><i data-icon="home"></i><span>Tổng quan</span></button>
+      <button data-page="dub"><i data-icon="wand"></i><span>Dịch video</span><b class="count hot" id="nav-jobs"></b></button>
+      <button data-page="library"><i data-icon="library"></i><span>Thư viện</span><b class="count" id="nav-count"></b></button>
+      <button data-page="settings"><i data-icon="settings"></i><span>Cài đặt</span><b class="dot-warn hidden" id="nav-warn"></b></button>
+      <button data-page="extension"><i data-icon="puzzle"></i><span>Extension Chrome</span></button>
+      <button data-page="logs"><i data-icon="terminal"></i><span>Nhật ký</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="server-pill" id="server-pill"><span class="pulse"></span><span id="server-text">Đang khởi động…</span></div>
+      <div class="foot-row">
+        <button class="icon-btn" id="theme-btn" title="Đổi giao diện sáng / tối"><i data-icon="moon"></i></button>
+        <span class="ver" id="ver"></span>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- ============ TỔNG QUAN ============ -->
+    <section class="page active" id="page-home">
+      <header class="page-head">
+        <div>
+          <h1>Xin chào 👋</h1>
+          <p class="muted">Xem YouTube tiếng Anh, nghe giọng Việt — ngay trên trình duyệt.</p>
+        </div>
+      </header>
+
+      <div class="banner hidden" id="onboard">
+        <div class="banner-icon"><i data-icon="key"></i></div>
+        <div class="banner-body">
+          <b>Bắt đầu: nhập API key Qwen</b>
+          <p>Ứng dụng cần key Alibaba Model Studio (DashScope) để dịch phụ đề sang tiếng Việt.</p>
+        </div>
+        <button class="btn primary" data-goto="settings">Mở cài đặt</button>
+      </div>
+      <div class="banner warn hidden" id="port-banner">
+        <div class="banner-icon"><i data-icon="alert"></i></div>
+        <div class="banner-body">
+          <b>Cổng <span id="port-want"></span> đang bị chương trình khác dùng</b>
+          <p>Có thể một <code>ytdub serve</code> khác đang chạy. Tắt nó rồi mở lại ứng dụng, hoặc đổi cổng trong Cài đặt (và trong popup extension).</p>
+        </div>
+      </div>
+
+      <div class="hero">
+        <div class="hero-main">
+          <div class="hero-kicker" id="hero-kicker">TRẠNG THÁI</div>
+          <h2 id="hero-title">Đang kiểm tra…</h2>
+          <p class="muted" id="hero-sub"></p>
+          <div class="checks" id="checks"></div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="bubble b1">Hello everyone!</div>
+          <div class="bubble b2">Xin chào các bạn!</div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><i data-icon="video"></i><div><b id="st-videos">–</b><span>Video đã thuyết minh</span></div></div>
+        <div class="stat"><i data-icon="text"></i><div><b id="st-sent">–</b><span>Câu đã dịch</span></div></div>
+        <div class="stat"><i data-icon="coin"></i><div><b id="st-today">–</b><span>Chi phí hôm nay</span></div></div>
+        <div class="stat"><i data-icon="chart"></i><div><b id="st-total">–</b><span>Tổng chi phí</span></div></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>Đang xử lý</h3><span class="muted small" id="active-hint">Mở video trên YouTube và bấm nút TM</span></div>
+          <div id="active-list" class="active-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Chi phí 7 ngày</h3><span class="muted small" id="usage-model"></span></div>
+          <div class="bars" id="usage-bars"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Xem gần đây</h3><button class="link" data-goto="library">Xem tất cả →</button></div>
+        <div class="recent" id="recent"></div>
+      </div>
+    </section>
+
+    <!-- ============ DỊCH VIDEO (OFFLINE) ============ -->
+    <section class="page" id="page-dub">
+      <header class="page-head">
+        <div>
+          <h1>Dịch video</h1>
+          <p class="muted">Dán link YouTube, TikTok, Douyin… Ứng dụng dịch, lồng giọng Việt và trả về file video.</p>
+        </div>
+        <div class="head-actions"><button class="btn ghost" id="open-out"><i data-icon="folder"></i>Thư mục video</button></div>
+      </header>
+      <div class="urlbar">
+        <label class="search big"><i data-icon="link"></i><input id="dub-url" placeholder="Link YouTube, TikTok, Douyin, Bilibili…" spellcheck="false"></label>
+        <button class="btn" id="dub-paste" title="Dán từ bộ nhớ tạm"><i data-icon="copy"></i>Dán</button>
+        <button class="btn primary" id="dub-check"><i data-icon="search"></i>Kiểm tra</button>
+      </div>
+      <div class="vinfo hidden" id="dub-info"></div>
+      <div class="xgrid">
+        <div class="card xopts" id="dub-opts"></div>
+        <div class="xprev-wrap">
+          <div class="xprev" id="dub-prev"><img alt=""><span class="xprev-load"></span><span class="xprev-tag">Xem trước</span></div>
+          <p class="muted small" id="dub-prev-note">Ảnh vẽ bằng đúng bộ vẽ phụ đề của video xuất ra.</p>
+          <button class="btn primary block" id="dub-start" disabled><i data-icon="wand"></i>Bắt đầu thuyết minh</button>
+          <p class="muted small" id="dub-start-note">Dán link rồi bấm Kiểm tra.</p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Hàng đợi &amp; kết quả</h3><span class="muted small">Mỗi lần làm một video, video sau tự chờ.</span></div>
+        <div class="jobs" id="job-list"></div>
+      </div>
+    </section>
+
+    <!-- ============ THƯ VIỆN ============ -->
+    <section class="page" id="page-library">
+      <header class="page-head">
+        <div>
+          <h1>Thư viện</h1>
+          <p class="muted" id="lib-sub">Các video bạn đã xem có thuyết minh.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn ghost" id="lib-refresh"><i data-icon="refresh"></i>Làm mới</button>
+          <button class="btn ghost" id="lib-open-data"><i data-icon="folder"></i>Thư mục dữ liệu</button>
+        </div>
+      </header>
+      <div class="toolbar">
+        <label class="search"><i data-icon="search"></i><input id="lib-q" placeholder="Tìm theo tên, kênh hoặc mã video…"></label>
+        <div class="chips" id="lib-filter">
+          <button data-f="all" class="on">Tất cả</button>
+          <button data-f="live">Xem trực tiếp</button>
+          <button data-f="offline">Video xuất file</button>
+        </div>
+        <select id="lib-sort" class="select">
+          <option value="recent">Mới xem nhất</option>
+          <option value="title">Tên A → Z</option>
+          <option value="long">Dài nhất</option>
+          <option value="size">Dung lượng lớn</option>
+        </select>
+      </div>
+      <div class="lib-grid" id="lib-grid"></div>
+      <div class="empty hidden" id="lib-empty">
+        <div class="empty-art"><i data-icon="library"></i></div>
+        <h3>Chưa có video nào</h3>
+        <p class="muted">Mở một video YouTube tiếng Anh trên Chrome, bấm nút <b>TM</b> trên thanh điều khiển. Bản dịch sẽ hiện ở đây.</p>
+        <button class="btn" data-goto="extension">Cài extension</button>
+      </div>
+    </section>
+
+    <!-- ============ CÀI ĐẶT ============ -->
+    <section class="page" id="page-settings">
+      <header class="page-head">
+        <div>
+          <h1>Cài đặt</h1>
+          <p class="muted">Thay đổi có hiệu lực ngay cho video mở tiếp theo.</p>
+        </div>
+      </header>
+
+      <form id="settings" autocomplete="off">
+        <div class="card set">
+          <div class="set-head"><div class="set-icon qwen"><i data-icon="sparkle"></i></div><div><h3>Qwen — dịch phụ đề</h3><p class="muted small">Alibaba Cloud Model Studio (DashScope), API tương thích OpenAI.</p></div></div>
+          <div class="fields">
+            <label class="field wide"><span>API key</span>
+              <div class="pw"><input name="api_key" type="password" placeholder="sk-…" spellcheck="false"><button type="button" class="icon-btn" data-reveal="api_key" title="Hiện / ẩn"><i data-icon="eye"></i></button></div>
+              <small class="muted" id="api_key_hint"></small>
+            </label>
+            <label class="field"><span>Khu vực</span>
+              <select name="region" class="select">
+                <option value="intl">Quốc tế (Singapore)</option>
+                <option value="cn">Trung Quốc đại lục</option>
+                <option value="custom">Tuỳ chỉnh…</option>
+              </select>
+            </label>
+            <label class="field"><span>Model</span>
+              <input name="model" list="models" spellcheck="false">
+              <datalist id="models"><option value="qwen3.8-flash"><option value="qwen-flash"><option value="qwen-plus"><option value="qwen-max"><option value="qwen-turbo"></datalist>
+            </label>
+            <label class="field wide hidden" id="base-url-field"><span>Base URL</span><input name="base_url" spellcheck="false" placeholder="https://…/v1"></label>
+            <label class="toggle wide"><input type="checkbox" name="thinking"><span class="sw"></span><span><b>Chế độ suy nghĩ</b><small class="muted">Chậm và tốn token hơn. Nên tắt khi thuyết minh.</small></span></label>
+          </div>
+          <div class="set-foot"><button type="button" class="btn ghost" id="test-llm"><i data-icon="plug"></i>Kiểm tra kết nối</button><span class="test-out" id="test-llm-out"></span></div>
+        </div>
+
+        <div class="card set">
+          <div class="set-head"><div class="set-icon voice"><i data-icon="mic"></i></div><div><h3>Giọng đọc</h3><p class="muted small">Edge-tts miễn phí, hoặc OmniVoice tự nhiên hơn (chạy trên GPU Colab / máy của bạn).</p></div></div>
+          <div class="seg" id="tts-seg">
+            <button type="button" data-v="edge"><b>Edge-tts</b><small>Miễn phí · không cần GPU</small></button>
+            <button type="button" data-v="omnivoice"><b>OmniVoice</b><small>Giọng tự nhiên · cần server GPU</small></button>
+          </div>
+          <input type="hidden" name="tts">
+          <div class="fields" id="edge-fields">
+            <div class="field wide"><span>Giọng edge-tts</span>
+              <div class="voices" id="voices">
+                <button type="button" data-v="vi-VN-HoaiMyNeural"><span class="av f">M</span><b>Hoài My</b><small>Nữ · miền Bắc</small></button>
+                <button type="button" data-v="vi-VN-NamMinhNeural"><span class="av m">N</span><b>Nam Minh</b><small>Nam · miền Bắc</small></button>
+              </div>
+              <input type="hidden" name="voice">
+            </div>
+          </div>
+          <div class="fields" id="omni-fields">
+            <label class="field wide"><span>Địa chỉ server OmniVoice</span><input name="omni_url" spellcheck="false" placeholder="https://xxxx.trycloudflare.com"></label>
+            <label class="field wide"><span>Token OmniVoice</span>
+              <div class="pw"><input name="omni_token" type="password" placeholder="để trống nếu server không cần token" spellcheck="false"><button type="button" class="icon-btn" data-reveal="omni_token" title="Hiện / ẩn"><i data-icon="eye"></i></button></div>
+              <small class="muted" id="omni_token_hint"></small>
+            </label>
+            <p class="muted small wide">Chưa có server? Mở <code>colab/omnivoice_colab.ipynb</code> trên Google Colab (GPU T4) → <i>Run all</i> → dán URL + token ô cuối in ra vào đây.</p>
+          </div>
+          <div class="set-foot" id="omni-foot"><button type="button" class="btn ghost" id="test-omni"><i data-icon="plug"></i>Kiểm tra OmniVoice</button><span class="test-out" id="test-omni-out"></span></div>
+        </div>
+
+        <div class="card set">
+          <div class="set-head"><div class="set-icon asr"><i data-icon="ear"></i></div><div><h3>Whisper — nghe video không có phụ đề</h3><p class="muted small">TikTok, Douyin, video tiếng Trung… Máy tự nghe lời nói ra chữ rồi mới dịch.</p></div></div>
+          <div class="fields">
+            <label class="field wide"><span>Địa chỉ server Whisper</span><input name="asr_url" spellcheck="false" placeholder="http://127.0.0.1:8030"></label>
+            <label class="field wide"><span>Token Whisper</span>
+              <div class="pw"><input name="asr_token" type="password" placeholder="để trống nếu server trên máy này" spellcheck="false"><button type="button" class="icon-btn" data-reveal="asr_token" title="Hiện / ẩn"><i data-icon="eye"></i></button></div>
+            </label>
+            <p class="muted small wide">Chạy server trên máy có GPU: <code>asr/run.sh</code> (thư mục mã nguồn ytdub). Không có GPU: <code>DEVICE=cpu COMPUTE_TYPE=int8 asr/run.sh</code> — chậm hơn nhiều.</p>
+          </div>
+          <div class="set-foot"><button type="button" class="btn ghost" id="test-asr"><i data-icon="plug"></i>Kiểm tra Whisper</button><span class="test-out" id="test-asr-out"></span></div>
+        </div>
+
+        <div class="card set">
+          <div class="set-head"><div class="set-icon fit"><i data-icon="sliders"></i></div><div><h3>Khớp giọng với hình</h3><p class="muted small">Để mặc định nếu chưa thấy lệch.</p></div></div>
+          <div class="fields">
+            <label class="field"><span>Tốc độ đọc (âm tiết/giây)</span><input name="sps" type="number" step="0.1" min="0" max="9" placeholder="0 = tự đo"><small class="muted">0 = tự động. Lệch hình → giảm; hay im lặng → tăng.</small></label>
+            <label class="field range"><span>Tăng tốc tối đa <output data-for="max_rate"></output></span><input name="max_rate" type="range" min="0" max="80" step="5"></label>
+            <label class="field range"><span>Đọc chậm tối đa (OmniVoice) <output data-for="max_slow"></output></span><input name="max_slow" type="range" min="0" max="50" step="5"></label>
+            <label class="field range"><span>Dịch trước <output data-for="lookahead"></output></span><input name="lookahead" type="range" min="0" max="1200" step="60"><small class="muted">Làm trước bao xa so với chỗ đang xem. 0 = cả video.</small></label>
+          </div>
+        </div>
+
+        <div class="card set">
+          <div class="set-head"><div class="set-icon cost"><i data-icon="coin"></i></div><div><h3>Chi phí</h3><p class="muted small">Giá dùng để tính tiền mỗi lượt dịch. Đổi model thì sửa theo bảng giá Model Studio.</p></div></div>
+          <div class="fields three">
+            <label class="field"><span>Giá token vào (USD / 1M)</span><input name="price_in" type="number" step="0.01" min="0"></label>
+            <label class="field"><span>Giá token ra (USD / 1M)</span><input name="price_out" type="number" step="0.01" min="0"></label>
+            <label class="field"><span>Tỉ giá USD → VNĐ</span><input name="usd_vnd" type="number" step="100" min="0"></label>
+          </div>
+        </div>
+
+        <div class="card set">
+          <div class="set-head"><div class="set-icon app"><i data-icon="cpu"></i></div><div><h3>Ứng dụng</h3><p class="muted small">Đổi cổng hoặc thư mục cần mở lại ứng dụng.</p></div></div>
+          <div class="fields">
+            <label class="field"><span>Cổng server</span><input name="port" type="number" min="1024" max="65535"><small class="muted">Phải trùng địa chỉ trong popup extension (mặc định 8777).</small></label>
+            <label class="field"><span>Số lượt gọi LLM song song</span><input name="concurrency" type="number" min="1" max="16"></label>
+            <label class="field wide"><span>Lấy cookie Douyin từ trình duyệt</span>
+              <select name="cookies_browser" class="select">
+                <option value="">Không dùng</option><option value="chrome">Chrome</option><option value="chromium">Chromium</option>
+                <option value="edge">Edge</option><option value="brave">Brave</option><option value="firefox">Firefox</option>
+              </select>
+              <small class="muted">Douyin chỉ cho tải khi có cookie. Mở douyin.com một lần trên trình duyệt đó (không cần đăng nhập). Chỉ dùng cho link Douyin, không gửi đi đâu. Windows: Chrome/Edge mới khoá cookie, nên chọn Firefox.</small>
+            </label>
+            <label class="field wide"><span>Thư mục dữ liệu</span>
+              <div class="pw"><input name="data_dir" spellcheck="false"><button type="button" class="btn ghost sm" id="pick-dir">Chọn…</button></div>
+              <small class="muted">Chứa phụ đề, bản dịch, giọng đã sinh của mọi video.</small>
+            </label>
+          </div>
+        </div>
+        <div class="savebar" id="savebar">
+          <span>Bạn có thay đổi chưa lưu</span>
+          <button type="button" class="btn ghost" id="discard">Huỷ</button>
+          <button type="submit" class="btn primary"><i data-icon="check"></i>Lưu cài đặt</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ============ EXTENSION ============ -->
+    <section class="page" id="page-extension">
+      <header class="page-head">
+        <div>
+          <h1>Extension Chrome</h1>
+          <p class="muted">Cài một lần. Extension phát giọng Việt + phụ đề song ngữ ngay trên youtube.com.</p>
+        </div>
+      </header>
+      <div class="steps">
+        <div class="step"><span class="num">1</span><div><h3>Mở trang tiện ích của Chrome</h3><p class="muted">Gõ vào thanh địa chỉ (Edge: <code>edge://extensions</code>):</p><div class="copy"><code>chrome://extensions</code><button class="btn ghost sm" data-copy="chrome://extensions"><i data-icon="copy"></i>Chép</button></div></div></div>
+        <div class="step"><span class="num">2</span><div><h3>Bật <i>Developer mode</i></h3><p class="muted">Công tắc ở góc phải trên.</p></div></div>
+        <div class="step"><span class="num">3</span><div><h3>Bấm <i>Load unpacked</i>, chọn thư mục này</h3><div class="copy"><code id="ext-path">…</code><button class="btn ghost sm" id="ext-copy"><i data-icon="copy"></i>Chép</button><button class="btn sm" id="ext-open"><i data-icon="folder"></i>Mở thư mục</button></div></div></div>
+        <div class="step"><span class="num">4</span><div><h3>Mở YouTube, bấm nút <span class="tm">TM</span></h3><p class="muted">Nút nằm cạnh nút CC trên thanh điều khiển video. Lần đầu chờ vài giây, sau đó giọng Việt chạy theo video. Giữ ứng dụng này mở trong lúc xem.</p><button class="btn primary sm" id="open-yt"><i data-icon="play"></i>Mở YouTube</button></div></div>
+      </div>
+      <div class="card tip">
+        <i data-icon="info"></i>
+        <div><b>Địa chỉ server trong popup extension</b><p class="muted">Mặc định <code id="ext-server">http://127.0.0.1:8777</code>, không cần đổi. Token để trống.</p></div>
+      </div>
+    </section>
+
+    <!-- ============ NHẬT KÝ ============ -->
+    <section class="page" id="page-logs">
+      <header class="page-head">
+        <div><h1>Nhật ký</h1><p class="muted">Hoạt động của server: dịch, sinh giọng, lỗi.</p></div>
+        <div class="head-actions">
+          <label class="search sm"><i data-icon="search"></i><input id="log-q" placeholder="Lọc…"></label>
+          <button class="btn ghost" id="log-clear">Xoá màn hình</button>
+        </div>
+      </header>
+      <div class="console" id="console"></div>
+    </section>
+  </main>
+</div>
+
+<!-- chi tiết video -->
+<div class="drawer-back" id="drawer-back"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-hero" id="d-hero">
+    <button class="icon-btn close" id="d-close" title="Đóng"><i data-icon="x"></i></button>
+    <div class="d-thumb"><img id="d-img" alt=""><button class="play" id="d-play" title="Xem trên YouTube"><i data-icon="play"></i></button></div>
+  </div>
+  <div class="drawer-body">
+    <h2 id="d-title"></h2>
+    <div class="d-meta" id="d-meta"></div>
+    <div class="d-actions">
+      <button class="btn primary" id="d-yt"><i data-icon="play"></i>Xem có thuyết minh</button>
+      <button class="btn" id="d-render"><i data-icon="film"></i>Xuất video</button>
+      <div class="menu">
+        <button class="btn" id="d-export"><i data-icon="download"></i>Xuất phụ đề<i data-icon="chev"></i></button>
+        <div class="menu-pop" id="d-export-menu">
+          <button data-fmt="srt_vi">SRT tiếng Việt</button>
+          <button data-fmt="srt_en">SRT tiếng Anh</button>
+          <button data-fmt="srt_bi">SRT song ngữ</button>
+          <button data-fmt="txt">Văn bản (.txt)</button>
+          <button data-fmt="md">Markdown song ngữ (.md)</button>
+        </div>
+      </div>
+      <button class="btn ghost" id="d-copy" title="Chép bản dịch"><i data-icon="copy"></i></button>
+      <button class="btn ghost" id="d-folder" title="Mở thư mục"><i data-icon="folder"></i></button>
+      <button class="btn ghost hidden" id="d-mp4" title="Mở video đã xuất"><i data-icon="film"></i></button>
+      <button class="btn danger ghost" id="d-del" title="Xoá dữ liệu video"><i data-icon="trash"></i></button>
+    </div>
+    <div class="d-tools">
+      <div class="chips" id="d-mode">
+        <button data-m="bi" class="on">Song ngữ</button>
+        <button data-m="vi">Tiếng Việt</button>
+        <button data-m="en">English</button>
+      </div>
+      <label class="search sm"><i data-icon="search"></i><input id="d-q" placeholder="Tìm trong bản dịch…"></label>
+    </div>
+    <div class="lines" id="d-lines"></div>
+  </div>
+</aside>
+
+<div class="modal-back hidden" id="modal">
+  <div class="modal">
+    <div class="modal-icon"><i data-icon="trash"></i></div>
+    <h3 id="m-title">Xoá?</h3>
+    <p class="muted" id="m-body"></p>
+    <div class="modal-actions"><button class="btn ghost" id="m-no">Huỷ</button><button class="btn danger" id="m-yes">Xoá</button></div>
+  </div>
+</div>
+<div class="modal-back hidden" id="xmodal">
+  <div class="modal wide">
+    <button class="icon-btn close" id="x-close" title="Đóng"><i data-icon="x"></i></button>
+    <h3>Xuất video có thuyết minh</h3>
+    <p class="muted small" id="x-sub"></p>
+    <div class="xgrid in-modal">
+      <div class="xopts" id="x-opts"></div>
+      <div class="xprev-wrap">
+        <div class="xprev" id="x-prev"><img alt=""><span class="xprev-load"></span><span class="xprev-tag">Xem trước</span></div>
+        <p class="muted small">Dùng bản dịch và giọng đã có lúc xem. Không tốn tiền dịch.</p>
+      </div>
+    </div>
+    <div class="modal-actions"><button class="btn ghost" id="x-no">Huỷ</button><button class="btn primary" id="x-yes"><i data-icon="film"></i>Xuất video</button></div>
+  </div>
+</div>
+<div class="toasts" id="toasts"></div>
+
+<script src="/app/static/icons.js"></script>
+<script src="/app/static/app.js"></script>
+</body>
+</html>

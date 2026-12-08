@@ -120,6 +120,21 @@ def mux(
 ) -> None:
     """Ghép giọng thuyết minh vào video. duck=True: tiếng gốc tự nhỏ đi khi có giọng thuyết minh (sidechain).
     ass: file phụ đề ASS → đốt vào hình (phải mã hoá lại video); thư mục `fonts/` cạnh file ASS chứa font."""
+    cmd, cwd = mux_cmd(video, voice, out, orig_volume, voice_volume, duck, until, ass)
+    subprocess.run(cmd, check=True, cwd=cwd)
+
+
+def mux_cmd(
+    video: Path,
+    voice: Path,
+    out: Path,
+    orig_volume: float = 1.0,
+    voice_volume: float = 1.0,
+    duck: bool = True,
+    until: float | None = None,
+    ass: Path | None = None,
+) -> tuple[list[str], Path | None]:
+    """(lệnh ffmpeg, thư mục chạy) của `mux` — ứng dụng desktop tự chạy để đọc tiến độ (-progress) và huỷ được."""
     pre_v = f"aresample=48000,aformat=channel_layouts=stereo,volume={voice_volume}"
     pre_o = f"aresample=48000,aformat=channel_layouts=stereo,volume={orig_volume}"
     if duck:
@@ -142,4 +157,4 @@ def mux(
     cmd += [*venc, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
     if until:
         cmd += ["-t", f"{until:.3f}"]
-    subprocess.run([*cmd, str(out)], check=True, cwd=ass.parent if ass else None)
+    return [*cmd, str(out)], (ass.parent if ass else None)

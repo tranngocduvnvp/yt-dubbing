@@ -3,79 +3,154 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { width: 290px; margin: 12px; font: 14px/1.4 system-ui, sans-serif; }
-  h1 { font-size: 16px; margin: 0 0 10px; }
-  h2 { font-size: 12px; font-weight: 600; color: #666; text-transform: uppercase; margin: 14px 0 6px; }
-  button { font: inherit; cursor: pointer; }
-  #toggle { width: 100%; padding: 9px; border: 0; border-radius: 8px; font-weight: 600; background: #c00; color: #fff; }
-  #toggle.on { background: #e8e8e8; color: #222; }
-  #toggle:disabled { background: #eee; color: #888; cursor: default; }
-  #video { margin-top: 5px; font-size: 12px; color: #666; }
-  .seg { display: flex; border: 1px solid #ccc; border-radius: 8px; overflow: hidden; }
-  .seg label { flex: 1; text-align: center; padding: 6px 0; cursor: pointer; font-size: 13px; }
-  .seg label + label { border-left: 1px solid #ccc; }
+  @font-face { font-family: "Noto Sans"; src: url("fonts/NotoSans-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "Noto Sans"; src: url("fonts/NotoSans-Bold.ttf"); font-weight: 700; }
+  :root {
+    --bg: #0b0e14; --panel: #151a23; --panel-2: #1b212c; --line: #252d3a; --line-2: #313b4b;
+    --text: #e9edf3; --muted: #8d97a8; --soft: rgba(255,255,255,.04);
+    --accent: #ff5a4e; --grad: linear-gradient(135deg, #ff4d4d 0%, #ff8a3d 100%); --accent-soft: rgba(255,90,78,.14);
+    --ok: #2fd27c; --warn: #ffb547; --bad: #ff5d6c;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { width: 320px; margin: 0; padding: 14px; font: 13px/1.45 "Noto Sans", "Segoe UI", system-ui, sans-serif;
+    background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; }
+  code { font-size: 11.5px; background: var(--soft); border: 1px solid var(--line); padding: 0 4px; border-radius: 5px; }
+
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .brand svg { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 4px 10px rgba(255,90,78,.35)); }
+  .brand b { display: block; font-size: 15px; letter-spacing: -.01em; }
+  .brand small { color: var(--muted); font-size: 11.5px; }
+  .dot { margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 4px rgba(47,210,124,.15); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 0 4px rgba(255,181,71,.15); }
+  .dot.bad { background: var(--bad); box-shadow: 0 0 0 4px rgba(255,93,108,.15); }
+
+  .hero { padding: 12px; border-radius: 14px; border: 1px solid var(--line);
+    background: radial-gradient(260px 120px at 100% 0%, rgba(255,90,78,.16), transparent 70%), var(--panel); }
+  #toggle { width: 100%; padding: 11px; border: 0; border-radius: 10px; font-weight: 700; font-size: 13.5px; cursor: pointer;
+    background: var(--grad); color: #fff; box-shadow: 0 8px 20px rgba(255,90,78,.3); transition: transform .08s, box-shadow .15s; }
+  #toggle:hover { box-shadow: 0 10px 24px rgba(255,90,78,.42); }
+  #toggle:active { transform: translateY(1px); }
+  #toggle.on { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+  #toggle:disabled { background: var(--panel-2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); cursor: default; }
+  #video { margin-top: 8px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  #video:empty { display: none; }
+  #video.on::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+
+  .card { margin-top: 10px; padding: 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+  h2 { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+    display: flex; justify-content: space-between; }
+  h2 + * + h2, .sec + .sec { margin-top: 12px; }
+  .sec + .sec { margin-top: 14px; }
+
+  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 3px; border-radius: 10px;
+    background: var(--panel-2); border: 1px solid var(--line); }
+  .seg label { text-align: center; padding: 6px 0; font-size: 12px; white-space: nowrap; border-radius: 7px; cursor: pointer; font-weight: 600; color: var(--muted);
+    transition: background .15s, color .15s; }
+  .seg label:hover { color: var(--text); }
   .seg input { display: none; }
-  .seg input:checked + span { font-weight: 700; }
-  .seg label:has(input:checked) { background: #222; color: #fff; }
+  .seg label:has(input:checked) { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,90,78,.55); }
+
   .rate { display: flex; align-items: center; gap: 6px; }
-  .rate button { width: 34px; height: 30px; border: 1px solid #ccc; border-radius: 6px; background: #fff; font-size: 16px; }
-  #rateVal { flex: 1; text-align: center; font-weight: 700; font-size: 16px; }
-  #rateReset { width: auto; padding: 0 8px; font-size: 12px; }
-  label.row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-  input[type=range] { flex: 1; }
-  .hint { font-size: 12px; color: #777; margin-top: 4px; }
-  #status { margin-top: 12px; padding: 6px 8px; border-radius: 6px; background: #f2f2f2; font-size: 12px; }
-  code { background: #e6e6e6; padding: 0 3px; border-radius: 3px; }
-  .cards { display: flex; gap: 6px; }
-  .card { flex: 1; padding: 6px 8px; border-radius: 8px; background: #f6f6f6; }
-  .card b { display: block; font-size: 15px; }
-  .card small { color: #666; font-size: 11px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  th { text-align: right; color: #666; font-weight: 500; padding: 2px 4px; }
-  td { text-align: right; padding: 2px 4px; border-top: 1px solid #eee; }
+  .rate button { height: 32px; min-width: 34px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2);
+    cursor: pointer; font-weight: 700; font-size: 15px; }
+  .rate button:hover:not(:disabled) { border-color: var(--muted); }
+  .rate button:disabled { opacity: .4; cursor: default; }
+  #rateVal { flex: 1; text-align: center; font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
+  #rateReset { padding: 0 10px; font-size: 12px !important; font-weight: 600 !important; color: var(--muted); }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+
+  .vol { margin-top: 10px; }
+  .vol:first-of-type { margin-top: 0; }
+  .vol .lab { display: flex; justify-content: space-between; font-weight: 600; font-size: 12.5px; }
+  .vol output { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 6px; margin: 9px 0 2px;
+    outline: none; background: linear-gradient(90deg, var(--accent) var(--p, 50%), var(--line) var(--p, 50%)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    border: 4px solid var(--accent); cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { padding: 9px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+  .stat small { display: block; color: var(--muted); font-size: 11px; }
+  .stat b { display: block; font-size: 17px; letter-spacing: -.02em; margin: 1px 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  th { text-align: right; color: var(--muted); font-weight: 600; padding: 3px 4px; }
+  td { text-align: right; padding: 3px 4px; border-top: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; }
-  tr.zero td { color: #aaa; }
-  summary { margin-top: 6px; font-size: 12px; color: #444; cursor: pointer; }
-  label.col { display: block; margin: 6px 0; font-size: 12px; color: #444; }
-  label.col input { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 5px 6px;
-    border: 1px solid #ccc; border-radius: 6px; font: 13px system-ui, sans-serif; }
-  #save { width: 100%; padding: 6px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+  tr.zero td { color: #5a6474; }
+  details summary { margin-top: 8px; font-size: 12px; color: var(--muted); cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg); transition: transform .15s; }
+  details[open] summary::before { transform: rotate(45deg); }
+  details summary:hover { color: var(--text); }
+
+  #status { margin-top: 10px; padding: 9px 11px; border-radius: 10px; font-size: 12px; background: var(--panel); border: 1px solid var(--line); }
+  #status.ok { border-color: rgba(47,210,124,.35); background: rgba(47,210,124,.07); }
+  #status.warn { border-color: rgba(255,181,71,.4); background: rgba(255,181,71,.08); }
+  #status.bad { border-color: rgba(255,93,108,.4); background: rgba(255,93,108,.08); }
+  #srv { margin-top: 2px; }
+  label.col { display: block; margin-top: 9px; font-size: 12px; font-weight: 600; }
+  label.col small { font-weight: 400; color: var(--muted); }
+  label.col input { display: block; width: 100%; margin-top: 4px; padding: 0 10px; height: 34px; border-radius: 8px; outline: none;
+    border: 1px solid var(--line); background: var(--panel-2); }
+  label.col input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  #save { width: 100%; margin-top: 10px; height: 34px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2);
+    font-weight: 700; cursor: pointer; }
+  #save:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
-  <h1>🎙️ Thuyết minh YouTube</h1>
-  <button id="toggle" disabled>…</button>
-  <div id="video"></div>
-
-  <h2>Phụ đề</h2>
-  <div class="seg" id="subMode">
-    <label><input type="radio" name="sub" value="both"><span>Song ngữ</span></label>
-    <label><input type="radio" name="sub" value="vi"><span>Việt</span></label>
-    <label><input type="radio" name="sub" value="en"><span>Anh</span></label>
-    <label><input type="radio" name="sub" value="off"><span>Tắt</span></label>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M12 9.5v13l10-6.5z" fill="#fff"/><path d="M24.5 11.5c1.2 1.3 1.9 2.9 1.9 4.5s-.7 3.2-1.9 4.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" opacity=".85"/><defs><linearGradient id="lg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#ff4d4d"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient></defs></svg>
+    <div><b>ytdub</b><small>Thuyết minh YouTube</small></div>
+    <span class="dot" id="dot" title="Server"></span>
   </div>
 
-  <h2>Tốc độ giọng thuyết minh</h2>
-  <div class="rate">
-    <button id="rateDown" title="Chậm hơn">−</button>
-    <span id="rateVal">1.00×</span>
-    <button id="rateUp" title="Nhanh hơn">+</button>
-    <button id="rateReset">Mặc định</button>
+  <div class="hero">
+    <button id="toggle" disabled>…</button>
+    <div id="video"></div>
   </div>
-  <div class="hint">Chậm hơn 1× thì đoạn nói dồn có thể trễ sau hình vài giây.</div>
 
-  <h2>Âm lượng</h2>
-  <label class="row">Tiếng gốc khi bật thuyết minh <input type="range" id="duck" min="0" max="1" step="0.05"></label>
-  <label class="row">Giọng thuyết minh <input type="range" id="voice" min="0" max="1" step="0.05"></label>
+  <div class="card">
+    <div class="sec">
+      <h2>Phụ đề</h2>
+      <div class="seg" id="subMode">
+        <label><input type="radio" name="sub" value="both"><span>Song ngữ</span></label>
+        <label><input type="radio" name="sub" value="vi"><span>Việt</span></label>
+        <label><input type="radio" name="sub" value="en"><span>Anh</span></label>
+        <label><input type="radio" name="sub" value="off"><span>Tắt</span></label>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Tốc độ giọng</h2>
+      <div class="rate">
+        <button id="rateDown" title="Chậm hơn">−</button>
+        <span id="rateVal">1.00×</span>
+        <button id="rateUp" title="Nhanh hơn">+</button>
+        <button id="rateReset">Mặc định</button>
+      </div>
+      <div class="hint">Chậm hơn 1× thì câu nói dồn có thể trễ sau hình vài giây.</div>
+    </div>
+    <div class="sec">
+      <h2>Âm lượng</h2>
+      <div class="vol"><div class="lab">Tiếng gốc <output id="duckOut"></output></div><input type="range" id="duck" min="0" max="1" step="0.05"></div>
+      <div class="vol"><div class="lab">Giọng Việt <output id="voiceOut"></output></div><input type="range" id="voice" min="0" max="1" step="0.05"></div>
+    </div>
+  </div>
 
-  <h2>Chi phí dịch (LLM)</h2>
-  <div id="usage" class="hint">Đang tải…</div>
+  <div class="card">
+    <h2>Chi phí dịch</h2>
+    <div id="usage" class="hint">Đang tải…</div>
+  </div>
 
   <div id="status">Đang kiểm tra server…</div>
   <details id="srv">
-    <summary>Server (máy này / VPS)</summary>
+    <summary>Địa chỉ server (máy này / VPS)</summary>
     <label class="col">Địa chỉ <input id="server" placeholder="http://127.0.0.1:8777"></label>
-    <label class="col">Token (YTDUB_TOKEN, để trống nếu server trên máy này)
+    <label class="col">Token <small>— để trống nếu server trên máy này</small>
       <input id="token" type="password" autocomplete="off"></label>
     <button id="save">Lưu &amp; kiểm tra</button>
   </details>

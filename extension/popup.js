@@ -27,9 +27,18 @@ chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $("rateReset").onclick = () => setRate(1.0);
   showRate();
   // âm lượng
+  const showVol = (k) => {
+    const v = Number($(k).value);
+    $(`${k}Out`).textContent = v ? `${Math.round(v * 100)}%` : "tắt";
+    $(k).style.setProperty("--p", `${(v / Number($(k).max)) * 100}%`);
+  };
   for (const k of ["duck", "voice"]) {
     $(k).value = cfg[k];
-    $(k).addEventListener("input", () => chrome.storage.sync.set({ [k]: Number($(k).value) }));
+    showVol(k);
+    $(k).addEventListener("input", () => {
+      showVol(k);
+      chrome.storage.sync.set({ [k]: Number($(k).value) });
+    });
   }
 });
 
@@ -40,11 +49,13 @@ function showVideo(r) {
     b.disabled = true;
     b.textContent = "Mở một video YouTube để thuyết minh";
     $("video").textContent = "";
+    $("video").className = "";
     return;
   }
   b.disabled = false;
   b.classList.toggle("on", r.on);
-  b.textContent = r.on ? "■ Tắt thuyết minh video này" : "▶ Thuyết minh video này";
+  b.textContent = r.on ? "■  Tắt thuyết minh video này" : "▶  Thuyết minh video này";
+  $("video").className = r.on ? "on" : "";
   $("video").textContent = r.on
     ? "Đang thuyết minh · lần sau mở lại video này sẽ tự chạy"
     : "Video này đang xem bản gốc";
@@ -65,17 +76,18 @@ let warn = "";
 function checkServer() {
   chrome.runtime.sendMessage({ type: "api", path: "/api/health" }, (r) => {
     const s = $("status");
+    const mark = (k) => { s.className = k; $("dot").className = `dot ${k}`; };
     if (r && r.ok) {
-      s.textContent = `✅ Server ytdub đang chạy · giọng ${r.json.tts === "omnivoice" ? "OmniVoice" : "edge-tts"}${warn}`;
+      mark(warn ? "warn" : "ok");
+      s.textContent = `Server đang chạy · giọng ${r.json.tts === "omnivoice" ? "OmniVoice" : "edge-tts"}${warn}`;
       loadUsage();
       return;
     }
     $("srv").open = true;
     $("usage").textContent = "—";
-    if (r && r.status === 401) s.textContent = "🔒 Server từ chối: sai token — dán đúng YTDUB_TOKEN của server.";
-    else
-      s.innerHTML =
-        "⚠️ Chưa thấy server — chạy <code>.venv/bin/ytdub serve</code> trên máy này, hoặc nhập địa chỉ VPS bên dưới";
+    mark("bad");
+    if (r && r.status === 401) s.textContent = "Server từ chối: sai token. Dán đúng YTDUB_TOKEN của server.";
+    else s.innerHTML = "Chưa thấy server. Mở ứng dụng <b>ytdub</b> trên máy này, hoặc nhập địa chỉ VPS bên dưới.";
   });
 }
 
@@ -92,17 +104,17 @@ $("save").onclick = async () => {
   try {
     origin = new URL(server).origin;
   } catch {
-    $("status").textContent = "⚠️ Địa chỉ server không hợp lệ";
+    $("status").textContent = "Địa chỉ server không hợp lệ";
     return;
   }
   // server khác 127.0.0.1:8777 → xin quyền gọi tới địa chỉ đó (Chrome hỏi một lần)
   if (origin !== DEFAULT_SERVER && !(await chrome.permissions.request({ origins: [`${origin}/*`] }))) {
-    $("status").textContent = "⚠️ Cần cho phép extension gọi tới server này";
+    $("status").textContent = "Cần cho phép extension gọi tới server này";
     return;
   }
   warn =
     origin.startsWith("http://") && !/^http:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(origin)
-      ? " · ⚠️ nên dùng https:// (token qua http không được mã hoá)"
+      ? " · nên dùng https:// (token qua http không được mã hoá)"
       : "";
   await chrome.storage.local.set({ server, token: $("token").value.trim() });
   $("server").value = server;
@@ -125,7 +137,7 @@ function loadUsage() {
     }
     const u = r.json;
     const card = (title, d) =>
-      `<div class="card"><small>${title}</small><b>${fmtUsd(d.usd)}</b>` +
+      `<div class="stat"><small>${title}</small><b>${fmtUsd(d.usd)}</b>` +
       `<small>≈ ${fmtVnd(d.usd, u.usd_vnd)} · ${fmtTok(d.tokens_in + d.tokens_out)} token</small></div>`;
     const rows = u.days
       .map((d) => {
@@ -137,11 +149,11 @@ function loadUsage() {
         );
       })
       .join("");
-    const since = u.since ? u.since.split("-").reverse().join("/") : "";
+    const since = u.since ? u.since.split("-").slice(1).reverse().join("/") : "";
     box.className = "";
     box.innerHTML =
       `<div class="cards">${card("Hôm nay", u.days[0])}${card(since ? `Từ ${since} tới nay` : "Tới nay", u.total)}</div>` +
-      `<details><summary>Token từng ngày (7 ngày gần nhất)</summary>` +
+      `<details><summary>Token 7 ngày gần nhất</summary>` +
       `<table><tr><th>Ngày</th><th>Vào</th><th>Ra</th><th>Lượt</th><th>Cache</th><th>Tiền</th></tr>${rows}</table>` +
       `<div class="hint">${u.model} · $${u.price_in} / $${u.price_out} mỗi 1M token vào / ra. ` +
       `Cache = câu đã dịch được dùng lại, không tốn tiền.</div></details>`;

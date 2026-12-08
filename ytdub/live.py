@@ -336,24 +336,58 @@ def _short(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"[:300]
 
 
+ADMIN_HEADER = "X-Ytdub-Admin"  # ứng dụng desktop (ytdub-app): khoá ngẫu nhiên mỗi lần mở, chỉ cửa sổ app biết
+
+
+@dataclass
+class Runtime:
+    """Cấu hình đang chạy của server — ứng dụng desktop đổi được lúc chạy (`app["reconfigure"]`)."""
+
+    translator: Translator | None
+    o: Options
+    token: str = ""
+    lookahead: float = 300.0
+    usd_vnd: float = 26000
+
+
+RUNTIME = web.AppKey("runtime", Runtime)
+VIDEOS = web.AppKey("videos", dict)
+RECONFIGURE = web.AppKey("reconfigure", object)
+
+
 def make_app(
-    translator: Translator,
+    translator: Translator | None,
     o: Options,
     workroot: Path,
     usd_vnd: float = 26000,
     token: str = "",
     lookahead: float = 300.0,
+    admin_secret: str = "",
 ) -> web.Application:
     videos: dict[str, LiveVideo] = {}
+    rt = Runtime(translator, o, token, lookahead, usd_vnd)
+
+    def is_admin(request: web.Request) -> bool:
+        return bool(admin_secret) and request.remote in ("127.0.0.1", "::1") and hmac.compare_digest(
+            request.headers.get(ADMIN_HEADER, ""), admin_secret)
 
     @web.middleware
     async def guard(request: web.Request, handler):
+        path = request.path
+        if path == "/app" or path.startswith("/app/"):  # giao diện tĩnh của ứng dụng desktop, không chứa bí mật
+            return await handler(request)
+        if path.startswith("/api/admin/"):
+            if not is_admin(request):
+                raise web.HTTPForbidden(text="admin")
+            return await handler(request)
+        if is_admin(request):
+            return await handler(request)
         # chỉ extension (Origin chrome-extension://) hoặc công cụ cục bộ (không Origin) — trang web lạ không gọi được
         origin = request.headers.get("Origin", "")
         if origin and not origin.startswith("chrome-extension://"):
             raise web.HTTPForbidden(text="origin")
         # server mở ra internet (VPS) → bắt buộc token, không thì ai biết URL cũng tiêu tiền API dịch của mình
-        if token and not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}"):
+        if rt.token and not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {rt.token}"):
             raise web.HTTPUnauthorized(text="token")
         return await handler(request)
 
@@ -363,19 +397,30 @@ def make_app(
         for k in [k for k, v in videos.items() if time.time() - v.last_seen > IDLE_DROP]:
             videos.pop(k).task.cancel()
         if vid not in videos:
-            videos[vid] = LiveVideo(vid, translator, o, workroot / vid, lookahead)
+            if rt.translator is None:
+                raise web.HTTPServiceUnavailable(text="Chưa cấu hình API key Qwen — mở ứng dụng ytdub → Cài đặt")
+            videos[vid] = LiveVideo(vid, rt.translator, rt.o, workroot / vid, rt.lookahead)
         return videos[vid]
 
+    def reconfigure(translator: Translator | None, o: Options, token: str = "", lookahead: float = 300.0,
+                    usd_vnd: float = 26000) -> None:
+        """Đổi cấu hình lúc đang chạy: bỏ các video đang làm dở (lần hỏi sau extension tạo lại theo cấu hình mới,
+        cửa sổ đã lưu đĩa vẫn dùng lại nếu khoá trùng)."""
+        rt.translator, rt.o, rt.token, rt.lookahead, rt.usd_vnd = translator, o, token, lookahead, usd_vnd
+        for v in videos.values():
+            v.task.cancel()
+        videos.clear()
+
     async def health(_: web.Request) -> web.Response:
-        return web.json_response({"ok": True, "tts": o.tts})
+        return web.json_response({"ok": True, "tts": rt.o.tts, "configured": rt.translator is not None})
 
     async def usage(request: web.Request) -> web.Response:
-        log_ = translator.usage_log
+        log_ = rt.translator.usage_log if rt.translator else None
         if log_ is None:
             raise web.HTTPNotFound(text="usage")
         days = max(1, min(int(request.query.get("days", "7")), 90))
         data = await asyncio.to_thread(log_.summary, days)
-        return web.json_response({**data, "usd_vnd": usd_vnd})
+        return web.json_response({**data, "usd_vnd": rt.usd_vnd})
 
     async def state(request: web.Request) -> web.Response:
         v = get(request.query.get("v", ""))
@@ -408,6 +453,7 @@ def make_app(
         return web.Response(body=f.read_bytes(), content_type="audio/wav")
 
     app = web.Application(middlewares=[guard], client_max_size=32 * 1024**2)  # phụ đề video dài vài MB
+    app[RUNTIME], app[VIDEOS], app[RECONFIGURE] = rt, videos, reconfigure
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/usage", usage)
     app.router.add_get("/api/state", state)
