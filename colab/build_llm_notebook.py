@@ -56,10 +56,33 @@ import subprocess, sys, os, time
 gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True)
 assert gpu.returncode == 0, "Chưa bật GPU: Runtime → Change runtime type → T4 GPU, rồi Run all lại."
 print("GPU:", gpu.stdout.strip())
-!apt-get -qq install -y zstd pciutils lshw > /dev/null
-!test -x /usr/local/bin/ollama || (curl -fsSL https://ollama.com/install.sh | sh > /tmp/ollama_install.log 2>&1)
+import shutil
+subprocess.run("apt-get -qq update && apt-get -qq install -y zstd pciutils lshw", shell=True,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def find_ollama():
+    return shutil.which("ollama") or next((p for p in ("/usr/local/bin/ollama", "/usr/bin/ollama") if os.path.exists(p)), None)
+
+
+if not find_ollama():  # cách 1: script cài chính thức
+    r = subprocess.run("curl -fsSL https://ollama.com/install.sh | sh", shell=True, capture_output=True, text=True)
+    if not find_ollama():
+        print("Script cài lỗi, thử tải thẳng bản Linux…\\n", (r.stdout + r.stderr)[-1500:])
+if not find_ollama():  # cách 2: tải thẳng gói .tar.zst, giải nén bằng Python (không cần lệnh zstd của hệ thống)
+    import tarfile
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "zstandard"], check=True)
+    import zstandard
+    subprocess.run("curl -fL --retry 3 -o /tmp/ollama.tar.zst https://ollama.com/download/ollama-linux-amd64.tar.zst",
+                   shell=True, check=True)
+    with open("/tmp/ollama.tar.zst", "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as zr:
+        tarfile.open(fileobj=zr, mode="r|").extractall("/usr/local")
+    os.chmod("/usr/local/bin/ollama", 0o755)
+OLLAMA = find_ollama()
+assert OLLAMA, "Không cài được Ollama — xem lỗi ở trên, chạy lại ô này"
+print(subprocess.run([OLLAMA, "--version"], capture_output=True, text=True).stdout.strip() or OLLAMA)
 !test -f /content/cloudflared || wget -q -O /content/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /content/cloudflared
-!ollama --version
+print("✅ Cài xong")
 """, hide=True),
     code("%%writefile /content/llm_proxy.py\n" + PROXY),
     code("""
@@ -72,7 +95,7 @@ except NameError:
     pass
 env = dict(os.environ, OLLAMA_HOST="127.0.0.1:11434", OLLAMA_KEEP_ALIVE="-1", OLLAMA_NUM_PARALLEL="2",
            OLLAMA_CONTEXT_LENGTH=str(NUM_CTX), OLLAMA_FLASH_ATTENTION="1")
-ollama_proc = subprocess.Popen(["ollama", "serve"], stdout=open("/content/ollama.log", "w"), stderr=subprocess.STDOUT,
+ollama_proc = subprocess.Popen([OLLAMA, "serve"], stdout=open("/content/ollama.log", "w"), stderr=subprocess.STDOUT,
                                env=env)
 for _ in range(60):
     try:
@@ -82,7 +105,7 @@ for _ in range(60):
         time.sleep(1)
 print("Ollama", requests.get("http://127.0.0.1:11434/api/version").json()["version"])
 print(f"Tải {MODEL_ID}…")
-!ollama pull {MODEL_ID} 2>&1 | tr '\\r' '\\n' | grep -E "success|error|pulling manifest" | tail -3
+!{OLLAMA} pull {MODEL_ID} 2>&1 | tr '\\r' '\\n' | grep -E "success|error|pulling manifest" | tail -3
 
 # nạp model vào GPU + dịch thử (tắt chế độ suy nghĩ)
 t0 = time.time()
