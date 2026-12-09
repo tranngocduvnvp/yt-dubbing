@@ -11,6 +11,7 @@
   const MAX_FETCH = 3;
   const LATE_OK = 1.0; // trễ ≤ 1 s so với mốc câu → vẫn phát (bắt đầu giữa chừng cho khớp), trễ hơn → bỏ câu
   const MAX_HOLD_MS = 45000; // dừng video chờ warmup tối đa 45 s
+  const RESUME_MIN_S = 0.6; // tua vào giữa câu: còn ít nhất bấy nhiêu giây giọng thì phát tiếp, không thì chờ câu sau
   const MAX_DRIFT = 3.0; // giọng chậm hơn video (tốc độ < 1×) → câu sau chờ câu trước nói xong, trễ tối đa 3 s
 
   // subMode: both | vi | en | off · rate: tốc độ giọng thuyết minh so với tốc độ video
@@ -23,6 +24,7 @@
   const fetching = new Set();
   let segById = new Map();
   const played = new Set();
+  let resumeId = null; // id câu cần phát tiếp từ giữa sau khi tua
   let cur = null; // { seg, buf, src, startedAt, paused, offset } câu đang phát
   let lastEnd = null; // { at, t }: mốc câu vừa nói xong + giờ video lúc nói xong (để câu sau nối tiếp khi giọng chậm)
   let lastT = null;
@@ -259,11 +261,17 @@
     startSource(late > 0.15 ? late / (v.playbackRate || 1) : 0); // buffer đã kéo dãn theo tốc độ → giây thật
   }
 
+  // câu đang nói dở ở chỗ vừa tua tới: còn ≥ RESUME_MIN_S thì phát tiếp từ giữa câu (không chờ tới câu sau)
+  function resumeTarget(t) {
+    return segs.find((s) => s.audio && s.at <= t + 0.05 && t - s.at < s.dur - RESUME_MIN_S);
+  }
+
   function onSeek(t) {
     stopCur();
     lastEnd = null;
     played.clear();
-    for (const s of segs) if (s.at < t - LATE_OK) played.add(s.id);
+    resumeId = resumeTarget(t)?.id ?? null;
+    for (const s of segs) if (s.at < t - LATE_OK && s.id !== resumeId) played.add(s.id);
     poll();
   }
 
@@ -278,6 +286,7 @@
     data = null;
     lastT = null;
     lastEnd = null;
+    resumeId = null;
     serverMsg = "";
     capsSent = null;
     setSub(null);
@@ -315,7 +324,7 @@
     if (data.status === "error") return "";
     const w = data.windows.find((w) => w.start <= t + 0.3 && t + 0.3 < w.end);
     if (w && (w.state === "pending" || w.state === "running")) return "Đang dịch + tạo giọng…";
-    const due = segs.find((s) => !played.has(s.id) && s.at <= t + 0.15 && t - s.at <= LATE_OK);
+    const due = segs.find((s) => !played.has(s.id) && s.at <= t + 0.15 && (t - s.at <= LATE_OK || s.id === resumeId));
     if (due && due.audio && !buffers.has(bufKey(due.id))) return "Đang tải giọng…";
     return "";
   }
@@ -464,12 +473,15 @@
         if (played.has(s.id)) continue;
         // tới mốc lúc câu trước còn đang nói (giọng chậm hơn) → nói nối tiếp từ đầu câu, không bỏ
         const queued = lastEnd && s.at > lastEnd.at && s.at <= lastEnd.t + 0.05;
-        if (t - s.at > (queued ? MAX_DRIFT : LATE_OK) || !s.audio) {
+        // vừa tua vào giữa câu → phát tiếp từ đúng chỗ đó miễn câu còn đủ dài
+        const resume = s.id === resumeId && t - s.at < s.dur - RESUME_MIN_S;
+        if ((t - s.at > (queued ? MAX_DRIFT : LATE_OK) && !resume) || !s.audio) {
           played.add(s.id); // trễ quá (vd vừa tua tới giữa câu) hoặc câu không có giọng → bỏ
           continue;
         }
         if (!buffers.has(bufKey(s.id))) break; // chưa tải xong → chờ (warmup dừng video nếu cần)
         play(s, queued ? 0 : t - s.at);
+        resumeId = null;
         break;
       }
     }
