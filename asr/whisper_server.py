@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -112,39 +113,85 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if urlparse(self.path).path != "/health":
-            return self._json(404, {"error": "not found"})
-        if self._auth():
-            self._json(200, {"ok": True, "model": ARGS.model, "device": ARGS.device, "loaded": MODEL is not None})
+        u = urlparse(self.path)
+        if u.path == "/health":
+            if self._auth():
+                self._json(200, {"ok": True, "model": ARGS.model, "device": ARGS.device, "loaded": MODEL is not None,
+                                 "jobs": True})
+            return
+        if u.path.startswith("/jobs/"):
+            if not self._auth():
+                return
+            j = JOBS.get(u.path[6:])
+            if j is None:
+                return self._json(404, {"error": "job"})
+            return self._json(200, {k: v for k, v in j.items() if k != "t"})
+        self._json(404, {"error": "not found"})
+
+    def _read_body(self) -> str | None:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= 2 * 1024**3:
+            self._json(400, {"error": "body"})
+            return None
+        fd, path = tempfile.mkstemp(suffix=".audio")
+        with os.fdopen(fd, "wb") as f:
+            left = n
+            while left:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        return path
 
     def do_POST(self):
         u = urlparse(self.path)
-        if u.path != "/transcribe":
+        if u.path not in ("/transcribe", "/jobs"):
             return self._json(404, {"error": "not found"})
-        if not self._auth():
-            return
+        if ARGS.token and not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {ARGS.token}"):
+            # đọc bỏ phần thân trước khi trả 401: đóng kết nối giữa lúc đang gửi file → Cloudflare báo 502 thay vì 401
+            left = min(int(self.headers.get("Content-Length") or 0), 64 * 1024**2)
+            while left > 0:
+                got = self.rfile.read(min(left, 1 << 20))
+                if not got:
+                    break
+                left -= len(got)
+            return self._json(401, {"error": "token"})
         q = parse_qs(u.query)
         lang = (q.get("language") or ["auto"])[0]
+        lang = None if lang in ("", "auto") else lang
         vad = (q.get("vad") or ["1"])[0] not in ("0", "false", "no")
-        n = int(self.headers.get("Content-Length") or 0)
-        if not 0 < n <= 2 * 1024**3:
-            return self._json(400, {"error": "body"})
-        fd, path = tempfile.mkstemp(suffix=".audio")
+        path = self._read_body()
+        if path is None:
+            return
+        if u.path == "/jobs":
+            # qua Cloudflare Tunnel: request > 100 s bị cắt (lỗi 524) → nhận file, trả mã việc ngay, client hỏi lại
+            jid = uuid.uuid4().hex[:12]
+            JOBS[jid] = {"state": "running", "t": time.time()}
+            threading.Thread(target=run_job, args=(jid, path, lang, vad), daemon=True).start()
+            return self._json(200, {"id": jid})
         try:
-            with os.fdopen(fd, "wb") as f:
-                left = n
-                while left:
-                    chunk = self.rfile.read(min(left, 1 << 20))
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    left -= len(chunk)
-            self._json(200, transcribe(path, None if lang in ("", "auto") else lang, vad))
+            self._json(200, transcribe(path, lang, vad))
         except Exception as e:  # noqa: BLE001
             log(f"lỗi: {type(e).__name__}: {e}")
             self._json(500, {"error": f"{type(e).__name__}: {e}"[:400]})
         finally:
             os.unlink(path)
+
+
+JOBS: dict[str, dict] = {}
+
+
+def run_job(jid: str, path: str, lang: str | None, vad: bool) -> None:
+    try:
+        JOBS[jid] = {"state": "done", "result": transcribe(path, lang, vad), "t": time.time()}
+    except Exception as e:  # noqa: BLE001
+        log(f"lỗi: {type(e).__name__}: {e}")
+        JOBS[jid] = {"state": "error", "error": f"{type(e).__name__}: {e}"[:400], "t": time.time()}
+    finally:
+        os.unlink(path)
+        for k in [k for k, v in JOBS.items() if time.time() - v["t"] > 3600]:  # dọn việc cũ hơn 1 giờ
+            JOBS.pop(k, None)
 
 
 def main() -> None:

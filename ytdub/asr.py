@@ -33,7 +33,9 @@ def extract_audio(video: Path, out: Path, until: float | None = None) -> Path:
     cmd = [audio.ffmpeg_exe(), "-y", "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000"]
     if until:
         cmd += ["-t", f"{until:.3f}"]
-    subprocess.run([*cmd, "-c:a", "flac", str(out)], check=True)
+    # Opus 32 kbps: ~0.25 MB / phút (FLAC ~2 MB) → gửi lên Colab qua tunnel nhanh; Whisper nghe không kém đi
+    codec = ["-c:a", "libopus", "-b:a", "32k"] if out.suffix == ".ogg" else ["-c:a", "flac"]
+    subprocess.run([*cmd, *codec, str(out)], check=True)
     return out
 
 
@@ -47,22 +49,57 @@ async def health(url: str, token: str = "") -> dict:
             return await r.json(content_type=None)
 
 
-async def transcribe(url: str, token: str, audio_file: Path, language: str = "auto") -> dict:
-    headers = {"Content-Type": "application/octet-stream"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+async def _read(r: aiohttp.ClientResponse) -> dict:
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3 * 3600)) as s:
-            async with s.post(url.rstrip("/") + "/transcribe", params={"language": language or "auto"},
-                              data=audio_file.read_bytes(), headers=headers) as r:
-                data = await r.json(content_type=None)
-                if r.status == 401:
-                    raise AsrError("Server Whisper từ chối: sai token")
-                if r.status != 200:
-                    raise AsrError(f"Server Whisper lỗi: {data.get('error') or r.status}")
-                return data
+        data = await r.json(content_type=None)
+    except Exception:  # noqa: BLE001  (Cloudflare trả trang HTML khi lỗi)
+        data = {}
+    if r.status == 401:
+        raise AsrError("Server Whisper từ chối: sai token")
+    if r.status != 200:
+        raise AsrError(f"Server Whisper lỗi: {data.get('error') or f'HTTP {r.status}'}")
+    return data
+
+
+async def transcribe(url: str, token: str, audio_file: Path, language: str = "auto", vad: bool = True) -> dict:
+    """Gửi audio lên server rồi chờ kết quả. Dùng /jobs (gửi việc, hỏi lại) — qua Cloudflare Tunnel (Colab) request
+    quá 100 s bị cắt. Server bản cũ không có /jobs → gọi thẳng /transcribe."""
+    base = url.rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    params = {"language": language or "auto", "vad": "1" if vad else "0"}
+    body = audio_file.read_bytes()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3 * 3600, sock_read=120)) as s:
+            async with s.post(base + "/jobs", params=params, data=body,
+                              headers={**headers, "Content-Type": "application/octet-stream"}) as r:
+                if r.status == 404:
+                    jid = None
+                else:
+                    jid = (await _read(r))["id"]
+            if jid is None:
+                async with s.post(base + "/transcribe", params=params, data=body,
+                                  headers={**headers, "Content-Type": "application/octet-stream"},
+                                  timeout=aiohttp.ClientTimeout(total=3 * 3600)) as r:
+                    return await _read(r)
+            fails = 0
+            while True:
+                await asyncio.sleep(3)
+                try:
+                    async with s.get(f"{base}/jobs/{jid}", headers=headers) as r:
+                        j = await _read(r)
+                    fails = 0
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    fails += 1  # tunnel chập chờn một nhịp → hỏi lại
+                    if fails > 10:
+                        raise
+                    continue
+                if j.get("state") == "done":
+                    return j["result"]
+                if j.get("state") == "error":
+                    raise AsrError(f"Server Whisper lỗi: {j.get('error')}")
     except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as e:
-        raise AsrError(f"Không gọi được server Whisper ở {url} ({type(e).__name__}) — chạy asr/run.sh") from None
+        raise AsrError(f"Không gọi được server Whisper ở {url} ({type(e).__name__}) — chạy asr/run.sh "
+                       "hoặc notebook colab/whisper_colab.ipynb") from None
 
 
 def to_chunks(result: dict, lang: str, gap: float = 0.6, max_units: int = 12, max_chars: int = 22) -> list[Chunk]:

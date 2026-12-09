@@ -407,7 +407,7 @@ class JobManager:
                 raise RuntimeError("Video không có phụ đề — cần server Whisper (Cài đặt → Whisper)")
             video = await self._download(j, workdir, height, 0.02, 0.15)
             self._set(j, "Tách âm thanh", 0.15, True)
-            flac = await asyncio.to_thread(asr.extract_audio, video, workdir / "asr.flac", until)
+            flac = await asyncio.to_thread(asr.extract_audio, video, workdir / "asr.ogg", until)
             self._set(j, "Nghe giọng nói bằng Whisper", 0.16, True)
             cache = workdir / f"asr_{want_lang}{f'_{int(until)}' if until else ''}.json"
             result = json.loads(cache.read_text("utf-8")) if cache.exists() else None

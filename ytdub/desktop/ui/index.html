@@ -232,7 +232,7 @@
             <label class="field wide"><span>Token Whisper</span>
               <div class="pw"><input name="asr_token" type="password" placeholder="để trống nếu server trên máy này" spellcheck="false"><button type="button" class="icon-btn" data-reveal="asr_token" title="Hiện / ẩn"><i data-icon="eye"></i></button></div>
             </label>
-            <p class="muted small wide">Chạy server trên máy có GPU: <code>asr/run.sh</code> (thư mục mã nguồn ytdub). Không có GPU: <code>DEVICE=cpu COMPUTE_TYPE=int8 asr/run.sh</code> — chậm hơn nhiều.</p>
+            <p class="muted small wide">Máy có GPU: chạy <code>asr/run.sh</code> (thư mục mã nguồn ytdub). Không có GPU: mở <code>colab/whisper_colab.ipynb</code> trên Google Colab (GPU T4) → <i>Run all</i> → dán địa chỉ + token ô cuối in ra vào đây.</p>
           </div>
           <div class="set-foot"><button type="button" class="btn ghost" id="test-asr"><i data-icon="plug"></i>Kiểm tra Whisper</button><span class="test-out" id="test-asr-out"></span></div>
         </div>

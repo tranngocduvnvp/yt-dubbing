@@ -88,6 +88,16 @@ khoảng âm tiết `[85 %, 100 %]` của ngân sách thay vì chỉ một mức
 Colab ngắt / sai token → ytdub báo một dòng `[lỗi] …`, Run all lại notebook rồi dán URL mới.
 Sửa server (`colab/omnivoice_server.py`) xong thì `python colab/build_notebook.py` để cập nhật notebook.
 
+## Whisper trên Google Colab (video không có phụ đề, máy không có GPU)
+
+1. Mở `colab/whisper_colab.ipynb` trên Colab → *Runtime → Change runtime type → T4 GPU* → *Run all*.
+2. Ô cuối in ra địa chỉ `https://….trycloudflare.com` + token → ứng dụng ytdub → *Cài đặt → Whisper* → dán → *Kiểm tra
+   Whisper* → *Lưu*.
+
+Âm thanh gửi lên dạng Opus 32 kbps (~0.25 MB / phút). Server nhận việc rồi trả mã ngay, ứng dụng hỏi lại mỗi 3 s
+(`POST /jobs`, `GET /jobs/<id>`) — Cloudflare Tunnel cắt request quá 100 s. Sửa `asr/whisper_server.py` xong thì
+`python colab/build_whisper_notebook.py` để cập nhật notebook.
+
 ## Thuyết minh trực tiếp trên YouTube (extension Chrome)
 
 Không cần tải video: mở youtube.com như bình thường, giọng Việt + phụ đề song ngữ phát kèm video.
