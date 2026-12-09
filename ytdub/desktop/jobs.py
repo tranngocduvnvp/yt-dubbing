@@ -360,7 +360,7 @@ class JobManager:
         d = self.desk
         rt = d.runtime()
         if rt.translator is None:
-            raise RuntimeError("Chưa có API key Qwen — vào Cài đặt để nhập")
+            raise RuntimeError("Chưa cấu hình mô hình dịch (API key / model) — vào Cài đặt")
         o_ = j.opts
         style = SubStyle.from_dict(o_)
         until = float(o_.get("until") or 0) or None

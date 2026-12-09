@@ -21,7 +21,9 @@ def make_translator() -> Translator:
     api_key = os.getenv("LLM_API_KEY") or os.getenv("DASHSCOPE_API_KEY")
     if not api_key:
         sys.exit("Thiếu API key: đặt DASHSCOPE_API_KEY (hoặc LLM_API_KEY) trong .env")
-    extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}')
+    # enable_thinking chỉ DashScope (Qwen) nhận; nhà cung cấp khác (OpenAI, Groq, Gemini…) mặc định không gửi gì
+    dashscope = "dashscope" in os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL)
+    extra = os.getenv("LLM_EXTRA_BODY", '{"enable_thinking": false}' if dashscope else "")
     model = os.getenv("LLM_MODEL", "qwen3.8-flash")
     return Translator(
         model=model,

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from .. import providers
 from ..pipeline import Options
 from ..translate import Translator
 from ..usage import UsageLog
@@ -46,7 +47,8 @@ def default_data_dir() -> Path:
 
 @dataclass
 class AppConfig:
-    # Qwen (Alibaba Model Studio / DashScope, API tương thích OpenAI)
+    # LLM dịch: nhà cung cấp bất kỳ có API tương thích OpenAI (Qwen, OpenAI, Gemini, Groq, DeepSeek, OpenRouter, Ollama…)
+    provider: str = ""  # mã trong ytdub/providers.py; trống = đoán từ base_url (cấu hình cũ)
     api_key: str = ""
     base_url: str = BASE_URLS["intl"]
     model: str = "qwen3.8-flash"
@@ -82,15 +84,23 @@ class AppConfig:
         return Options(voice=self.voice, max_rate=self.max_rate, max_slow=self.max_slow, tts=self.tts,
                        omni_url=self.omni_url, omni_token=self.omni_token, sps=self.sps or 4.0)
 
+    @property
+    def needs_key(self) -> bool:
+        return not providers.PROVIDERS.get(self.provider or providers.detect(self.base_url), {}).get("no_key")
+
+    @property
+    def llm_ready(self) -> bool:
+        return bool(self.base_url and self.model and (self.api_key or not self.needs_key))
+
     def translator(self) -> Translator | None:
-        if not self.api_key:
+        if not self.llm_ready:
             return None
         root = self.data_path
         return Translator(
             model=self.model,
             base_url=self.base_url,
-            api_key=self.api_key,
-            extra_body=None if self.thinking else {"enable_thinking": False},
+            api_key=self.api_key or "none",  # Ollama không cần key nhưng thư viện openai bắt có chuỗi
+            extra_body=providers.extra_body(self.base_url, self.thinking),
             cache_dir=root / ".cache/llm",
             concurrency=max(1, self.concurrency),
             usage_log=UsageLog(root / ".cache/usage.jsonl", self.model, self.price_in, self.price_out),
@@ -104,6 +114,8 @@ class AppConfig:
             d[k + "_set"] = bool(v)
             d[k + "_hint"] = ("…" + v[-4:]) if len(v) >= 8 else ""
         d["data_dir"] = str(self.data_path)
+        d["provider"] = self.provider or providers.detect(self.base_url)
+        d["llm_ready"] = self.llm_ready
         return d
 
     def update(self, data: dict) -> None:
@@ -139,6 +151,10 @@ class AppConfig:
         if not 1024 <= self.port <= 65535:
             raise ValueError("Cổng phải trong khoảng 1024–65535")
         self.base_url = self.base_url.rstrip("/")
+        if self.provider and self.provider not in providers.PROVIDERS:
+            raise ValueError("Nhà cung cấp không hợp lệ")
+        if not self.base_url.startswith(("http://", "https://")):
+            raise ValueError("Base URL phải bắt đầu bằng http:// hoặc https://")
         self.omni_url = self.omni_url.rstrip("/")
         self.asr_url = self.asr_url.rstrip("/")
 

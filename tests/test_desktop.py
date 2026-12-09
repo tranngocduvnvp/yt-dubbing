@@ -134,3 +134,48 @@ def test_asr_chunks_cjk_wrap_and_prompts():
     assert len(lines) == 3 and all(len(x) <= 12 for x in lines)
     assert source_id({"id": "6718335390845095173", "extractor_key": "TikTok"}) == "tt-6718335390845095173"
     assert source_id({"id": "dQw4w9WgXcQ", "extractor_key": "Youtube"}) == "dQw4w9WgXcQ"
+
+
+def test_translator_drops_unsupported_params_and_providers():
+    """Nhà cung cấp báo 400 vì một tham số → Translator bỏ tham số đó, gọi lại, nhớ cho các lượt sau."""
+    from aiohttp import web as aweb
+
+    from ytdub import providers
+    from ytdub.translate import Translator, parse_json
+
+    seen = []
+
+    async def chat(request):
+        body = await request.json()
+        seen.append(sorted(k for k in body if k in ("response_format", "temperature", "enable_thinking")))
+        if "temperature" in body:  # kiểu model suy luận chỉ nhận temperature mặc định
+            return aweb.json_response({"error": {"message": "Unsupported value: 'temperature'"}}, status=400)
+        if "response_format" in body:
+            return aweb.json_response({"error": {"message": "response_format json_object not supported"}}, status=400)
+        content = 'Đây: ```json\n{"items": [{"id": 0, "vi": "xin chào"}]}\n```'
+        return aweb.json_response({"id": "x", "object": "chat.completion", "created": 0, "model": "m",
+                                   "choices": [{"index": 0, "finish_reason": "stop",
+                                                "message": {"role": "assistant", "content": content}}],
+                                   "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+
+    async def run():
+        from aiohttp.test_utils import TestServer
+
+        app = aweb.Application()
+        app.router.add_post("/v1/chat/completions", chat)
+        async with TestServer(app) as srv:
+            tr = Translator(model="m", base_url=str(srv.make_url("/v1")), api_key="k", extra_body={"enable_thinking": False})
+            d1 = await tr._json("sys", {"a": 1})
+            n = len(seen)
+            await tr._json("sys", {"a": 2})
+            return d1, n, len(seen) - n, tr.dropped
+
+    d1, first, second, dropped = asyncio.run(run())
+    assert d1["items"][0]["vi"] == "xin chào"
+    assert dropped == {"temperature", "response_format"} and first == 3 and second == 1  # lượt sau gọi đúng 1 lần
+    assert seen[-1] == ["enable_thinking"]
+    assert parse_json('blah {"x": 1} tail') == {"x": 1}
+    assert providers.detect("https://api.groq.com/openai/v1") == "groq"
+    assert providers.detect("https://dashscope-intl.aliyuncs.com/compatible-mode/v1") == "qwen_intl"
+    assert providers.extra_body("https://api.openai.com/v1", False) is None
+    assert providers.extra_body("https://dashscope.aliyuncs.com/compatible-mode/v1", False) == {"enable_thinking": False}

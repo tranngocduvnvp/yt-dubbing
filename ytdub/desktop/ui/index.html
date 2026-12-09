@@ -48,8 +48,8 @@
       <div class="banner hidden" id="onboard">
         <div class="banner-icon"><i data-icon="key"></i></div>
         <div class="banner-body">
-          <b>Bắt đầu: nhập API key Qwen</b>
-          <p>Ứng dụng cần key Alibaba Model Studio (DashScope) để dịch phụ đề sang tiếng Việt.</p>
+          <b>Bắt đầu: chọn mô hình dịch</b>
+          <p>Chọn nhà cung cấp (Qwen, OpenAI, Gemini, Groq…) và nhập API key để dịch phụ đề sang tiếng Việt.</p>
         </div>
         <button class="btn primary" data-goto="settings">Mở cài đặt</button>
       </div>
@@ -175,25 +175,22 @@
 
       <form id="settings" autocomplete="off">
         <div class="card set">
-          <div class="set-head"><div class="set-icon qwen"><i data-icon="sparkle"></i></div><div><h3>Qwen — dịch phụ đề</h3><p class="muted small">Alibaba Cloud Model Studio (DashScope), API tương thích OpenAI.</p></div></div>
+          <div class="set-head"><div class="set-icon qwen"><i data-icon="sparkle"></i></div><div><h3>Mô hình dịch (LLM)</h3><p class="muted small">Bất kỳ nhà cung cấp nào có API tương thích OpenAI: Qwen, OpenAI (GPT), Gemini, Groq, DeepSeek, OpenRouter, Ollama…</p></div></div>
           <div class="fields">
-            <label class="field wide"><span>API key</span>
+            <label class="field wide"><span>Nhà cung cấp</span>
+              <select name="provider" class="select" id="provider-select"></select>
+            </label>
+            <label class="field wide"><span>API key <a href="#" class="link small" id="key-link"></a></span>
               <div class="pw"><input name="api_key" type="password" placeholder="sk-…" spellcheck="false"><button type="button" class="icon-btn" data-reveal="api_key" title="Hiện / ẩn"><i data-icon="eye"></i></button></div>
               <small class="muted" id="api_key_hint"></small>
             </label>
-            <label class="field"><span>Khu vực</span>
-              <select name="region" class="select">
-                <option value="intl">Quốc tế (Singapore)</option>
-                <option value="cn">Trung Quốc đại lục</option>
-                <option value="custom">Tuỳ chỉnh…</option>
-              </select>
+            <label class="field wide" id="base-url-field"><span>Base URL</span><input name="base_url" spellcheck="false" placeholder="https://…/v1"></label>
+            <label class="field wide"><span>Model</span>
+              <div class="pw"><input name="model" list="models" spellcheck="false" placeholder="gõ tên model hoặc bấm Lấy danh sách"><button type="button" class="btn ghost sm" id="load-models">Lấy danh sách</button></div>
+              <datalist id="models"></datalist>
+              <small class="muted" id="models-hint">Model nhanh + rẻ là đủ cho dịch thuyết minh (vd gpt-…-mini, gemini-…-flash, qwen-…-flash).</small>
             </label>
-            <label class="field"><span>Model</span>
-              <input name="model" list="models" spellcheck="false">
-              <datalist id="models"><option value="qwen3.8-flash"><option value="qwen-flash"><option value="qwen-plus"><option value="qwen-max"><option value="qwen-turbo"></datalist>
-            </label>
-            <label class="field wide hidden" id="base-url-field"><span>Base URL</span><input name="base_url" spellcheck="false" placeholder="https://…/v1"></label>
-            <label class="toggle wide"><input type="checkbox" name="thinking"><span class="sw"></span><span><b>Chế độ suy nghĩ</b><small class="muted">Chậm và tốn token hơn. Nên tắt khi thuyết minh.</small></span></label>
+            <label class="toggle wide" id="thinking-field"><input type="checkbox" name="thinking"><span class="sw"></span><span><b>Chế độ suy nghĩ (Qwen)</b><small class="muted">Chậm và tốn token hơn. Nên tắt khi thuyết minh.</small></span></label>
           </div>
           <div class="set-foot"><button type="button" class="btn ghost" id="test-llm"><i data-icon="plug"></i>Kiểm tra kết nối</button><span class="test-out" id="test-llm-out"></span></div>
         </div>
@@ -248,7 +245,7 @@
         </div>
 
         <div class="card set">
-          <div class="set-head"><div class="set-icon cost"><i data-icon="coin"></i></div><div><h3>Chi phí</h3><p class="muted small">Giá dùng để tính tiền mỗi lượt dịch. Đổi model thì sửa theo bảng giá Model Studio.</p></div></div>
+          <div class="set-head"><div class="set-icon cost"><i data-icon="coin"></i></div><div><h3>Chi phí</h3><p class="muted small">Giá dùng để tính tiền mỗi lượt dịch. Đổi nhà cung cấp hoặc model thì sửa theo bảng giá của họ (Ollama: 0).</p></div></div>
           <div class="fields three">
             <label class="field"><span>Giá token vào (USD / 1M)</span><input name="price_in" type="number" step="0.01" min="0"></label>
             <label class="field"><span>Giá token ra (USD / 1M)</span><input name="price_out" type="number" step="0.01" min="0"></label>

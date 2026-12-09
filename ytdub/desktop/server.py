@@ -22,7 +22,8 @@ import aiohttp
 from aiohttp import web
 from openai import AsyncOpenAI
 
-from .. import __version__, asr, bilingual, douyin, subs, tiktok
+from .. import __version__, asr, bilingual, douyin, providers, subs, tiktok
+from ..translate import Translator, parse_json
 from ..live import RECONFIGURE, RUNTIME, VIDEOS, make_app
 from ..pipeline import omni_voice_sps
 from . import config as cfgmod
@@ -156,7 +157,7 @@ class Desktop:
         tr = c.translator()
         self.app[RECONFIGURE](tr, o, "", c.lookahead, c.usd_vnd)
         if tr is None:
-            self.apply_state = {"state": "error", "message": "Chưa có API key Qwen — vào Cài đặt để nhập"}
+            self.apply_state = {"state": "error", "message": "Chưa cấu hình mô hình dịch (API key / model) — vào Cài đặt"}
         else:
             self.apply_state = {"state": "ready", "message": warn}
 
@@ -175,6 +176,7 @@ class Desktop:
         r.add_get("/api/admin/bootstrap", self.bootstrap)
         r.add_post("/api/admin/config", self.save_config)
         r.add_post("/api/admin/test-llm", self.test_llm)
+        r.add_post("/api/admin/models", self.list_models)
         r.add_post("/api/admin/test-omni", self.test_omni)
         r.add_get("/api/admin/status", self.status)
         r.add_get("/api/admin/library", self.library)
@@ -201,6 +203,7 @@ class Desktop:
     def _info(self) -> dict:
         return {
             "config": self.cfg.public(),
+            "providers": providers.public(),
             "first_run": self.first_run,
             "version": __version__,
             "platform": sys.platform,
@@ -236,21 +239,41 @@ class Desktop:
         key = d.get("api_key") or self.cfg.api_key
         if not key:
             return web.json_response({"ok": False, "error": "Chưa nhập API key"})
-        model = d.get("model") or self.cfg.model
-        client = AsyncOpenAI(base_url=(d.get("base_url") or self.cfg.base_url).rstrip("/"), api_key=key,
-                             timeout=30, max_retries=0)
+        model = (d.get("model") or self.cfg.model).strip()
+        if not model:
+            return web.json_response({"ok": False, "error": "Chưa chọn model"})
+        base = (d.get("base_url") or self.cfg.base_url).rstrip("/")
+        # thử đúng cách ứng dụng gọi khi dịch (JSON + tự bỏ tham số nhà cung cấp không nhận)
+        tr = Translator(model=model, base_url=base, api_key=key, extra_body=providers.extra_body(base, d.get("thinking")))
+        tr.client = AsyncOpenAI(base_url=base, api_key=key, timeout=60, max_retries=0)
         t0 = time.time()
         try:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": "Dịch sang tiếng Việt, chỉ trả bản dịch: Hello, world!"}],
-                max_tokens=20,
-                extra_body=None if d.get("thinking") else {"enable_thinking": False},
-            )
+            resp = await tr._create([
+                {"role": "system", "content": 'Dịch sang tiếng Việt. Chỉ trả về JSON dạng {"vi": "..."}'},
+                {"role": "user", "content": '{"en": "Hello, world!"}'}])
             text = (resp.choices[0].message.content or "").strip()
-            return web.json_response({"ok": True, "reply": text[:120], "ms": round((time.time() - t0) * 1000)})
+            try:
+                text = str(parse_json(text).get("vi") or text)
+            except ValueError:
+                pass
+            note = f" (bỏ tham số không hỗ trợ: {', '.join(sorted(tr.dropped))})" if tr.dropped else ""
+            return web.json_response({"ok": True, "reply": text[:120] + note, "ms": round((time.time() - t0) * 1000)})
         except Exception as e:
             return web.json_response({"ok": False, "error": _err(e)})
+        finally:
+            await tr.client.close()
+
+    async def list_models(self, request: web.Request) -> web.Response:
+        """Danh sách model của nhà cung cấp (GET <base_url>/models) — cho ô chọn model."""
+        d = await _body(request)
+        key = d.get("api_key") or self.cfg.api_key or "none"
+        base = (d.get("base_url") or self.cfg.base_url).rstrip("/")
+        client = AsyncOpenAI(base_url=base, api_key=key, timeout=20, max_retries=0)
+        try:
+            ids = sorted({m.id.removeprefix("models/") async for m in client.models.list()})
+            return web.json_response({"ok": True, "models": ids[:500]})
+        except Exception as e:
+            return web.json_response({"ok": False, "error": _err(e), "models": []})
         finally:
             await client.close()
 
@@ -548,7 +571,7 @@ class Desktop:
                 return web.json_response({"ok": False, "error": "Bấm Kiểm tra link trước"}, status=400)
             url = self.probe_cache[vid]["_url"]
             if self.runtime().translator is None:
-                return web.json_response({"ok": False, "error": "Chưa có API key Qwen — vào Cài đặt"}, status=400)
+                return web.json_response({"ok": False, "error": "Chưa cấu hình mô hình dịch (API key / model) — vào Cài đặt"}, status=400)
         elif kind == "export":
             vid = str(d.get("vid", ""))
             if not library.VID_RE.match(vid) or not (self.work / vid / "live").is_dir():

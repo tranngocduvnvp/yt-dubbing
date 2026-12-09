@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 
 from .models import Chunk, Segment
 from .segment import SENT_END, make_batches
@@ -146,6 +146,27 @@ class Translator:
         self.temperature = temperature
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "calls": 0, "cache_hits": 0}
         self.usage_log = usage_log  # sổ token theo ngày (popup extension hiện)
+        self.dropped: set[str] = set()  # tham số nhà cung cấp không nhận (tự phát hiện, xem _create)
+
+    async def _create(self, messages: list[dict], **extra):
+        """chat.completions.create; nhà cung cấp báo 400 vì một tham số (response_format, temperature, extra_body —
+        vd model GPT suy luận chỉ nhận temperature mặc định, Groq / Gemini không nhận enable_thinking) → bỏ tham số
+        đó, nhớ cho các lượt sau, gọi lại."""
+        while True:
+            kw: dict = {"model": self.model, "messages": messages, **extra}
+            if "response_format" not in self.dropped:
+                kw["response_format"] = {"type": "json_object"}
+            if "temperature" not in self.dropped:
+                kw["temperature"] = self.temperature
+            if self.extra_body and "extra_body" not in self.dropped:
+                kw["extra_body"] = self.extra_body
+            try:
+                return await self.client.chat.completions.create(**kw)
+            except BadRequestError as e:
+                drop = _param_to_drop(str(e), kw, self.dropped)
+                if drop is None:
+                    raise
+                self.dropped.add(drop)
 
     async def _json(self, system: str, payload: dict, sem: asyncio.Semaphore | None = None) -> dict:
         user = json.dumps(payload, ensure_ascii=False)
@@ -158,13 +179,8 @@ class Translator:
             return json.loads(cpath.read_text("utf-8"))
         async with sem or self.sem:
             for attempt in range(3):
-                resp = await self.client.chat.completions.create(
-                    model=self.model,
-                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                    response_format={"type": "json_object"},
-                    temperature=self.temperature,
-                    extra_body=self.extra_body,
-                )
+                resp = await self._create(
+                    [{"role": "system", "content": system}, {"role": "user", "content": user}])
                 self.usage["calls"] += 1
                 if resp.usage:
                     self.usage["prompt_tokens"] += resp.usage.prompt_tokens or 0
@@ -172,7 +188,7 @@ class Translator:
                     if self.usage_log:
                         self.usage_log.record(resp.usage.prompt_tokens or 0, resp.usage.completion_tokens or 0)
                 try:
-                    data = json.loads(_FENCE.sub("", (resp.choices[0].message.content or "").strip()))
+                    data = parse_json(resp.choices[0].message.content or "")
                     break
                 except json.JSONDecodeError:
                     if attempt == 2:
@@ -283,6 +299,31 @@ class Translator:
                 new = got.get(s.id)
                 if new and syllables(new) < syllables(s.vi):
                     s.vi, s.shortened = new, True
+
+
+def parse_json(text: str) -> dict:
+    """JSON trong câu trả lời: nhà cung cấp không hỗ trợ response_format hay bọc ```json … ``` hoặc thêm chữ quanh."""
+    t = _FENCE.sub("", text.strip())
+    try:
+        return json.loads(t)
+    except json.JSONDecodeError:
+        a, b = t.find("{"), t.rfind("}")
+        if 0 <= a < b:
+            return json.loads(t[a:b + 1])
+        raise
+
+
+def _param_to_drop(msg: str, kw: dict, dropped: set[str]) -> str | None:
+    m = msg.lower()
+    for name, words in (("response_format", ("response_format", "json_object", "json mode")),
+                        ("temperature", ("temperature",)),
+                        ("extra_body", ("enable_thinking", "unrecognized", "unknown", "extra", "additional"))):
+        if name in kw and any(w in m for w in words):
+            return name
+    for name in ("extra_body", "response_format", "temperature"):  # lỗi không nói rõ tham số → bỏ dần
+        if name in kw and name not in dropped:
+            return name
+    return None
 
 
 def _items(data: dict) -> dict[int, str]:

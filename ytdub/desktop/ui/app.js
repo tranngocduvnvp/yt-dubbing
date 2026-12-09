@@ -162,12 +162,13 @@ let STATUS = null;
 
 async function loadInfo() {
   INFO = await api("/api/admin/bootstrap");
+  fillProviders(INFO.providers);
   USD_VND = INFO.config.usd_vnd || 26000;
   $("#ver").textContent = `v${INFO.version}`;
   $("#ext-path").textContent = INFO.extension_dir;
   $("#ext-server").textContent = `http://127.0.0.1:${INFO.config.port}`;
-  $("#onboard").classList.toggle("hidden", INFO.config.api_key_set);
-  $("#nav-warn").classList.toggle("hidden", INFO.config.api_key_set);
+  $("#onboard").classList.toggle("hidden", INFO.config.llm_ready);
+  $("#nav-warn").classList.toggle("hidden", INFO.config.llm_ready);
   $("#port-banner").classList.toggle("hidden", !INFO.port_conflict);
   $("#port-want").textContent = INFO.config.port;
   fillSettings(INFO.config);
@@ -200,9 +201,10 @@ function renderChecks() {
   const s = STATUS;
   const ap = s?.apply || INFO.apply;
   const items = [];
-  items.push(c.api_key_set
-    ? { k: "ok", t: `Qwen · ${c.model}` }
-    : { k: "bad", t: "Chưa có API key Qwen", go: "settings" });
+  const pname = (PROVIDERS[c.provider]?.name || "LLM").split(" (")[0].split(" · ")[0];
+  items.push(c.llm_ready
+    ? { k: "ok", t: `${pname} · ${c.model}` }
+    : { k: "bad", t: "Chưa cấu hình mô hình dịch", go: "settings" });
   if (ap.state === "measuring") items.push({ k: "wait", t: "Đang đo tốc độ giọng OmniVoice…" });
   else if (c.tts === "omnivoice") {
     items.push(c.omni_url
@@ -217,12 +219,12 @@ function renderChecks() {
     `<span class="check ${i.k}" ${i.go ? `data-goto="${i.go}"` : ""}><span class="ck">${i.k === "ok" ? "✓" : i.k === "wait" ? "↻" : "!"}</span>${esc(i.t)}</span>`
   ).filter((_, n) => !(items[n].soft && LIB.length)).join("");
 
-  const ready = c.api_key_set && s && !s.port_conflict;
+  const ready = c.llm_ready && s && !s.port_conflict;
   $("#hero-kicker").textContent = ready ? "SẴN SÀNG" : "CẦN THIẾT LẬP";
-  $("#hero-title").textContent = ready ? "Sẵn sàng thuyết minh" : !c.api_key_set ? "Còn một bước nữa" : "Có vấn đề cần xử lý";
+  $("#hero-title").textContent = ready ? "Sẵn sàng thuyết minh" : !c.llm_ready ? "Còn một bước nữa" : "Có vấn đề cần xử lý";
   $("#hero-sub").textContent = ready
     ? "Mở video YouTube tiếng Anh trên Chrome và bấm nút TM. Giữ ứng dụng mở trong lúc xem."
-    : ap.message || "Nhập API key Qwen trong Cài đặt để bắt đầu.";
+    : ap.message || "Chọn nhà cung cấp, nhập API key và model trong Cài đặt để bắt đầu.";
   if (ready && ap.message) $("#hero-sub").textContent = ap.message;
 }
 
@@ -472,22 +474,25 @@ $("#d-del").onclick = async () => {
 const form = $("#settings");
 let saved = null;
 
-function regionOf(url) {
-  if (url === "https://dashscope-intl.aliyuncs.com/compatible-mode/v1") return "intl";
-  if (url === "https://dashscope.aliyuncs.com/compatible-mode/v1") return "cn";
-  return "custom";
+let PROVIDERS = {}; // id → {name, base_url, model, key_url, no_key}
+let savedProvider = null; // nhà cung cấp của key đã lưu
+const PROV_URL = () => form.elements.base_url.value.trim();
+
+function fillProviders(list) {
+  PROVIDERS = Object.fromEntries((list || []).map((p) => [p.id, p]));
+  $("#provider-select").innerHTML = (list || []).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
 }
-const REGION_URL = { intl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", cn: "https://dashscope.aliyuncs.com/compatible-mode/v1" };
 
 function fillSettings(c) {
   const f = form.elements;
+  savedProvider = c.provider;
   f.api_key.value = "";
-  f.api_key.placeholder = c.api_key_set ? `Đã lưu (${c.api_key_hint}) — để trống nếu không đổi` : "sk-…";
-  $("#api_key_hint").textContent = c.api_key_set ? "" : "Lấy key ở Model Studio → API Keys.";
+  f.api_key.dataset.saved = c.api_key_set ? c.api_key_hint || "đã lưu" : "";
   f.omni_token.value = "";
   f.omni_token.placeholder = c.omni_token_set ? `Đã lưu (${c.omni_token_hint}) — để trống nếu không đổi` : "để trống nếu server không cần token";
-  f.region.value = regionOf(c.base_url);
+  f.provider.value = c.provider || "custom";
   f.base_url.value = c.base_url;
+  $("#models").innerHTML = "";
   f.model.value = c.model;
   f.thinking.checked = c.thinking;
   f.tts.value = c.tts;
@@ -504,14 +509,23 @@ function fillSettings(c) {
 
 function snapshot() {
   const f = form.elements;
-  return JSON.stringify(["api_key", "region", "base_url", "model", "thinking", "tts", "voice", "omni_url", "omni_token", "asr_url", "asr_token", "sps", "max_rate",
+  return JSON.stringify(["api_key", "provider", "base_url", "model", "thinking", "tts", "voice", "omni_url", "omni_token", "asr_url", "asr_token", "sps", "max_rate",
     "max_slow", "lookahead", "price_in", "price_out", "usd_vnd", "port", "concurrency", "data_dir", "cookies_browser"].map((k) => f[k].type === "checkbox" ? f[k].checked : f[k].value));
 }
 const dirty = () => $("#savebar").classList.toggle("on", saved !== null && snapshot() !== saved);
 
 function syncSettingsUi() {
   const f = form.elements;
-  $("#base-url-field").classList.toggle("hidden", f.region.value !== "custom");
+  const p = PROVIDERS[f.provider.value] || {};
+  // base URL: hiện khi tuỳ chỉnh / Ollama (đổi cổng, máy khác); nhà cung cấp lớn thì ẩn cho gọn
+  $("#base-url-field").classList.toggle("hidden", !["custom", "ollama"].includes(f.provider.value));
+  $("#thinking-field").classList.toggle("hidden", !PROV_URL().includes("dashscope"));
+  const sameKey = f.provider.value === savedProvider && f.api_key.dataset.saved;
+  f.api_key.placeholder = p.no_key ? "không cần key" : sameKey ? `Đã lưu (${f.api_key.dataset.saved}) — để trống nếu không đổi` : "dán API key của nhà cung cấp này";
+  $("#api_key_hint").textContent = !p.no_key && !sameKey && f.api_key.dataset.saved && !f.api_key.value
+    ? "Đổi nhà cung cấp thì cần dán key của nhà cung cấp mới." : "";
+  $("#key-link").textContent = p.key_url ? "Lấy key ↗" : "";
+  $("#key-link").dataset.url = p.key_url || "";
   $$("#tts-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === f.tts.value));
   $$("#voices button").forEach((b) => b.classList.toggle("on", b.dataset.v === f.voice.value));
   const omni = f.tts.value === "omnivoice";
@@ -526,7 +540,14 @@ function syncSettingsUi() {
 }
 
 form.addEventListener("input", (e) => {
-  if (e.target.name === "region" && REGION_URL[e.target.value]) form.elements.base_url.value = REGION_URL[e.target.value];
+  if (e.target.name === "provider") {
+    const p = PROVIDERS[e.target.value] || {};
+    const f = form.elements;
+    if (p.base_url || e.target.value === "custom") f.base_url.value = p.base_url || "";
+    f.model.value = p.model || "";
+    $("#models").innerHTML = "";
+    $("#models-hint").textContent = "Bấm Lấy danh sách để xem model của nhà cung cấp này.";
+  }
   syncSettingsUi();
   dirty();
 });
@@ -560,7 +581,8 @@ function formData() {
   const f = form.elements;
   return {
     api_key: f.api_key.value.trim(),
-    base_url: f.region.value === "custom" ? f.base_url.value.trim() : REGION_URL[f.region.value],
+    provider: f.provider.value,
+    base_url: f.base_url.value.trim(),
     model: f.model.value.trim(),
     thinking: f.thinking.checked,
     tts: f.tts.value,
@@ -590,8 +612,8 @@ form.onsubmit = async (e) => {
     INFO = { ...INFO, ...r };
     USD_VND = INFO.config.usd_vnd;
     fillSettings(INFO.config);
-    $("#onboard").classList.toggle("hidden", INFO.config.api_key_set);
-    $("#nav-warn").classList.toggle("hidden", INFO.config.api_key_set);
+    $("#onboard").classList.toggle("hidden", INFO.config.llm_ready);
+    $("#nav-warn").classList.toggle("hidden", INFO.config.llm_ready);
     toast("Đã lưu cài đặt");
     if (r.restart_required) toast("Đổi cổng / thư mục dữ liệu: mở lại ứng dụng để áp dụng", "info", 6000);
     setTimeout(pollStatus, 400);
@@ -617,6 +639,27 @@ async function runTest(btn, out, path, body) {
     btn.disabled = false;
   }
 }
+$("#key-link").onclick = (e) => {
+  e.preventDefault();
+  if (e.target.dataset.url) openThing("url", { url: e.target.dataset.url });
+};
+$("#load-models").onclick = async () => {
+  const d = formData();
+  const b = $("#load-models");
+  b.disabled = true;
+  $("#models-hint").textContent = "Đang hỏi nhà cung cấp…";
+  try {
+    const r = await api("/api/admin/models", { method: "POST", body: { api_key: d.api_key, base_url: d.base_url } });
+    if (!r.ok) throw new Error(r.error);
+    $("#models").innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join("");
+    $("#models-hint").textContent = `${r.models.length} model — bấm vào ô Model để chọn (hoặc gõ vài chữ để lọc).`;
+    form.elements.model.focus();
+  } catch (e) {
+    $("#models-hint").textContent = `Không lấy được danh sách: ${e.message}`;
+  } finally {
+    b.disabled = false;
+  }
+};
 $("#test-llm").onclick = async () => {
   const d = formData();
   const out = $("#test-llm-out");
@@ -697,7 +740,7 @@ $("#log-clear").onclick = () => { logLines = []; renderLogs(); };
   }
   await pollStatus();
   refreshHome();
-  if (!INFO.config.api_key_set) go("settings");
+  if (!INFO.config.llm_ready) go("settings");
   setInterval(pollStatus, 2000);
   setInterval(() => page === "logs" && pollLogs(), 1500);
   setInterval(() => page === "home" && renderUsage(), 30000);
