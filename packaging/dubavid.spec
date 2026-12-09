@@ -1,5 +1,5 @@
-# PyInstaller — đóng gói ứng dụng desktop ytdub (chạy: python packaging/build.py)
-# Ra dist/ytdub/ (một thư mục: khởi động nhanh hơn bản một-file, Qt WebEngine cần nhiều file kèm).
+# PyInstaller — đóng gói ứng dụng desktop dubAvid (chạy: python packaging/build.py)
+# Ra dist/dubavid/ (một thư mục: khởi động nhanh hơn bản một-file, Qt WebEngine cần nhiều file kèm).
 import sys
 from pathlib import Path
 
@@ -66,9 +66,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="ytdub",
+    name="dubavid",
     console=False,  # không bật cửa sổ đen trên Windows; log xem trong tab Nhật ký
     icon=str(ROOT / ("packaging/icon.ico" if WIN else "packaging/icon.png")),
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="ytdub", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="dubavid", upx=False)

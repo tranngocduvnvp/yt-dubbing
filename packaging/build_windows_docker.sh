@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build bản Windows ngay trên Linux (Docker + Wine): ra dist/ytdub-<ver>-windows-x64.zip và -windows-setup.exe.
+# Build bản Windows ngay trên Linux (Docker + Wine): ra dist/dubavid-<ver>-windows-x64.zip và -windows-setup.exe.
 # Chỉ build được, không chạy thử được cửa sổ (Wine không có WebView2) — nên thử lại trên máy Windows thật.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,9 +16,9 @@ docker run --rm -v "$WORK":/src -e WINEDEBUG=-all -e PYTHONUTF8=1 -e PYTHONIOENC
   wine python -m pip install -q -e ".[desktop,build]" "numpy==2.1.3"
   wine python packaging/build.py
   chmod -R a+rwX /src'
-docker run --rm -v "$WORK":/work amake/innosetup /DAppVersion="$VER" '/DSourceDir=Z:\work\dist\ytdub' \
-  '/DOutDir=Z:\work\dist' packaging/windows/ytdub.iss
+docker run --rm -v "$WORK":/work amake/innosetup /DAppVersion="$VER" '/DSourceDir=Z:\work\dist\dubavid' \
+  '/DOutDir=Z:\work\dist' packaging/windows/dubavid.iss
 
 mkdir -p "$ROOT/dist"
-cp "$WORK/dist/ytdub-$VER-windows-x64.zip" "$WORK/dist/ytdub-$VER-windows-setup.exe" "$ROOT/dist/"
+cp "$WORK/dist/dubavid-$VER-windows-x64.zip" "$WORK/dist/dubavid-$VER-windows-setup.exe" "$ROOT/dist/"
 ls -la "$ROOT/dist/"*windows*

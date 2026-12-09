@@ -1,4 +1,4 @@
-"""ytdub-app — ứng dụng desktop (Windows / Ubuntu): cửa sổ cài đặt + thư viện, chạy kèm server cho extension Chrome.
+"""dubAvid (ytdub-app) — ứng dụng desktop (Windows / Ubuntu): cửa sổ cài đặt + thư viện, chạy kèm server cho extension Chrome.
 
 Một tiến trình: server aiohttp (API cho extension như `ytdub serve` + API giao diện) chạy ở luồng nền, cửa sổ
 pywebview (WebView2 trên Windows, Qt WebEngine / GTK trên Linux) hiện giao diện HTML ở /app/. Không mở được cửa sổ
@@ -24,7 +24,7 @@ from .. import __version__
 from . import config as cfgmod
 from .server import Desktop, LogBuffer, _clean_env, resource_dir
 
-APP_NAME = "ytdub — Thuyết minh YouTube"
+APP_NAME = "dubAvid — Lồng tiếng mọi video"
 
 
 def _port_free(port: int) -> bool:
@@ -69,7 +69,7 @@ class ServerThread(threading.Thread):
         site = web.TCPSite(self.runner, "127.0.0.1", port)
         await site.start()
         d.port = self.runner.addresses[0][1]
-        print(f"[app] ytdub {__version__} · server http://127.0.0.1:{d.port} · dữ liệu {d.data}"
+        print(f"[app] dubAvid {__version__} · server http://127.0.0.1:{d.port} · dữ liệu {d.data}"
               + (f" · ! cổng {d.cfg.port} đang bận" if d.port_conflict else ""), file=sys.stderr)
         d.schedule_apply()
 
@@ -132,6 +132,7 @@ def _window(url: str, debug: bool) -> bool:
               "storage_path": str(cfgmod.config_dir() / "webview")}
         if sys.platform.startswith("linux"):
             kw["gui"] = "qt"  # bản đóng gói kèm Qt WebEngine; GTK (gi) không có trong gói
+            _qt_identity(icon)
         if icon.exists():
             kw["icon"] = str(icon)
         try:
@@ -142,6 +143,52 @@ def _window(url: str, debug: bool) -> bool:
     except Exception as e:  # noqa: BLE001
         print(f"[app] không mở được cửa sổ ({type(e).__name__}: {e}) → mở trong trình duyệt", file=sys.stderr)
         return False
+
+
+APP_ID = "dubavid"  # app_id (Wayland) / WM_CLASS (X11) — khớp tên file dubavid.desktop để dock hiện đúng logo
+
+
+def _qt_identity(icon: Path) -> None:
+    """Tạo QApplication trước pywebview (nó dùng lại instance có sẵn) để đặt tên + app_id + icon cửa sổ. Thiếu bước này
+    GNOME không tìm được file .desktop tương ứng → dock hiện icon bánh răng."""
+    try:
+        from qtpy.QtGui import QIcon
+        from qtpy.QtWidgets import QApplication
+    except Exception:  # noqa: BLE001
+        return
+    app = QApplication.instance() or QApplication([APP_ID])
+    app.setApplicationName(APP_ID)
+    app.setApplicationDisplayName("dubAvid")
+    app.setDesktopFileName(APP_ID)
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
+
+
+def install_desktop_entry() -> None:
+    """Linux: thêm dubavid.desktop + icon vào thư mục của người dùng (không cần sudo) nếu chưa có / đã cũ — để menu ứng
+    dụng và dock nhận ra cửa sổ, hiện logo. Bản cài bằng install.sh đã có file này thì chỉ cập nhật lệnh chạy."""
+    if not sys.platform.startswith("linux"):
+        return
+    data = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
+    icon_src = resource_dir() / "packaging" / "icon.png"
+    icon_dst = data / "icons/hicolor/512x512/apps" / f"{APP_ID}.png"
+    entry = data / "applications" / f"{APP_ID}.desktop"
+    if getattr(sys, "frozen", False):
+        exec_ = sys.executable
+    else:
+        exec_ = f"{sys.executable} -m ytdub.desktop.app"
+    text = (f"[Desktop Entry]\nType=Application\nName=dubAvid\nGenericName=Lồng tiếng mọi video\n"
+            f"Comment=Dịch và lồng tiếng Việt cho video YouTube, TikTok, Douyin…\nExec={exec_}\nIcon={APP_ID}\n"
+            f"Terminal=false\nCategories=AudioVideo;Video;Utility;\nStartupWMClass={APP_ID}\n")
+    try:
+        if icon_src.exists() and (not icon_dst.exists() or icon_dst.read_bytes() != icon_src.read_bytes()):
+            icon_dst.parent.mkdir(parents=True, exist_ok=True)
+            icon_dst.write_bytes(icon_src.read_bytes())
+        if not entry.exists() or entry.read_text("utf-8") != text:
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(text, "utf-8")
+    except OSError as e:
+        print(f"[app] không tạo được lối tắt menu ({e})", file=sys.stderr)
 
 
 def _window_subprocess(url: str, debug: bool) -> bool:
@@ -163,7 +210,7 @@ def _window_subprocess(url: str, debug: bool) -> bool:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="ytdub-app", description=APP_NAME)
+    p = argparse.ArgumentParser(prog="dubavid", description=APP_NAME)
     p.add_argument("--browser", action="store_true", help="mở giao diện trong trình duyệt thay vì cửa sổ riêng")
     p.add_argument("--debug", action="store_true", help="bật DevTools trong cửa sổ")
     p.add_argument("--window-only", metavar="URL", help=argparse.SUPPRESS)  # tiến trình con chỉ vẽ cửa sổ
@@ -188,6 +235,7 @@ def main() -> None:
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
+    install_desktop_entry()
     cfg, first = cfgmod.load()
     data = cfg.data_path
     data.mkdir(parents=True, exist_ok=True)

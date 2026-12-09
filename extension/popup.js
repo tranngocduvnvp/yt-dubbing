@@ -87,7 +87,7 @@ function checkServer() {
     $("usage").textContent = "—";
     mark("bad");
     if (r && r.status === 401) s.textContent = "Server từ chối: sai token. Dán đúng YTDUB_TOKEN của server.";
-    else s.innerHTML = "Chưa thấy server. Mở ứng dụng <b>ytdub</b> trên máy này, hoặc nhập địa chỉ VPS bên dưới.";
+    else s.innerHTML = "Chưa thấy server. Mở ứng dụng <b>dubAvid</b> trên máy này, hoặc nhập địa chỉ VPS bên dưới.";
   });
 }
 
@@ -132,7 +132,7 @@ function loadUsage() {
     const box = $("usage");
     if (!r || !r.ok) {
       box.textContent =
-        r && r.status === 404 ? "Server bản cũ — tắt rồi chạy lại ytdub serve để xem thống kê." : "Chưa thấy server.";
+        r && r.status === 404 ? "Server bản cũ — mở lại ứng dụng dubAvid để xem thống kê." : "Chưa thấy server.";
       return;
     }
     const u = r.json;

@@ -8,7 +8,7 @@
   :root {
     --bg: #0b0e14; --panel: #151a23; --panel-2: #1b212c; --line: #252d3a; --line-2: #313b4b;
     --text: #e9edf3; --muted: #8d97a8; --soft: rgba(255,255,255,.04);
-    --accent: #ff5a4e; --grad: linear-gradient(135deg, #ff4d4d 0%, #ff8a3d 100%); --accent-soft: rgba(255,90,78,.14);
+    --accent: #e8489a; --grad: linear-gradient(135deg, #7c5cff 0%, #ec4899 55%, #ff8a3d 100%); --accent-soft: rgba(236,72,153,.14);
     --ok: #2fd27c; --warn: #ffb547; --bad: #ff5d6c;
     color-scheme: dark;
   }
@@ -19,19 +19,20 @@
   code { font-size: 11.5px; background: var(--soft); border: 1px solid var(--line); padding: 0 4px; border-radius: 5px; }
 
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .brand svg { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 4px 10px rgba(255,90,78,.35)); }
+  .brand svg { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 4px 10px rgba(236,72,153,.35)); }
   .brand b { display: block; font-size: 15px; letter-spacing: -.01em; }
   .brand small { color: var(--muted); font-size: 11.5px; }
+  .brand .a { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .dot { margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 0 4px rgba(47,210,124,.15); }
   .dot.warn { background: var(--warn); box-shadow: 0 0 0 4px rgba(255,181,71,.15); }
   .dot.bad { background: var(--bad); box-shadow: 0 0 0 4px rgba(255,93,108,.15); }
 
   .hero { padding: 12px; border-radius: 14px; border: 1px solid var(--line);
-    background: radial-gradient(260px 120px at 100% 0%, rgba(255,90,78,.16), transparent 70%), var(--panel); }
+    background: radial-gradient(260px 120px at 100% 0%, rgba(236,72,153,.16), transparent 70%), var(--panel); }
   #toggle { width: 100%; padding: 11px; border: 0; border-radius: 10px; font-weight: 700; font-size: 13.5px; cursor: pointer;
-    background: var(--grad); color: #fff; box-shadow: 0 8px 20px rgba(255,90,78,.3); transition: transform .08s, box-shadow .15s; }
-  #toggle:hover { box-shadow: 0 10px 24px rgba(255,90,78,.42); }
+    background: var(--grad); color: #fff; box-shadow: 0 8px 20px rgba(236,72,153,.3); transition: transform .08s, box-shadow .15s; }
+  #toggle:hover { box-shadow: 0 10px 24px rgba(236,72,153,.42); }
   #toggle:active { transform: translateY(1px); }
   #toggle.on { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
   #toggle:disabled { background: var(--panel-2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); cursor: default; }
@@ -51,7 +52,7 @@
     transition: background .15s, color .15s; }
   .seg label:hover { color: var(--text); }
   .seg input { display: none; }
-  .seg label:has(input:checked) { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,90,78,.55); }
+  .seg label:has(input:checked) { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px rgba(236,72,153,.55); }
 
   .rate { display: flex; align-items: center; gap: 6px; }
   .rate button { height: 32px; min-width: 34px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2);
@@ -104,8 +105,8 @@
 </head>
 <body>
   <div class="brand">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M12 9.5v13l10-6.5z" fill="#fff"/><path d="M24.5 11.5c1.2 1.3 1.9 2.9 1.9 4.5s-.7 3.2-1.9 4.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" opacity=".85"/><defs><linearGradient id="lg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#ff4d4d"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient></defs></svg>
-    <div><b>ytdub</b><small>Thuyết minh YouTube</small></div>
+    <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="pg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse"><stop stop-color="#7c5cff"/><stop offset=".55" stop-color="#ec4899"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient></defs><rect width="32" height="32" rx="7.5" fill="url(#pg)"/><path d="M10 6h12a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5h-7.5L9 27.5V23a5 5 0 0 1-4-4.9V11a5 5 0 0 1 5-5z" fill="#fff"/><path d="M11.5 10.6v7.8l6.3-3.9z" fill="#a848d6"/><path d="M20.2 12.2a3.4 3.4 0 0 1 0 4.6M22.6 10.2a6.4 6.4 0 0 1 0 8.6" stroke="#a848d6" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>
+    <div><b>dub<span class="a">A</span>vid</b><small>Lồng tiếng mọi video</small></div>
     <span class="dot" id="dot" title="Server"></span>
   </div>
 

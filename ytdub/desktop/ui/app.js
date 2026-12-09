@@ -729,7 +729,7 @@ $("#log-clear").onclick = () => { logLines = []; renderLogs(); };
   setTheme(localStorage.getItem("ytdub-theme") || "dark");
   paintIcons();
   if (!KEY) {
-    document.body.innerHTML = `<div class="empty"><h3>Thiếu khoá truy cập</h3><p class="muted">Mở giao diện từ ứng dụng ytdub.</p></div>`;
+    document.body.innerHTML = `<div class="empty"><h3>Thiếu khoá truy cập</h3><p class="muted">Mở giao diện từ ứng dụng dubAvid.</p></div>`;
     return;
   }
   try {
@@ -1008,7 +1008,7 @@ async function pollJobs() {
   } catch { return; }
   for (const j of JOBS) {
     if (j.state === "done" && !seenDone.has(j.id)) {
-      if (seenDone.size || JOBS_INIT) toast(`Xong: ${j.title || j.vid}`, "ok", 6000);
+      if (JOBS_INIT) toast(`Xong: ${j.title || j.vid}`, "ok", 6000);
       seenDone.add(j.id);
     }
   }

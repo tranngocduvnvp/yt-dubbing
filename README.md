@@ -1,17 +1,21 @@
-# ytdub — thuyết minh video YouTube Anh → Việt
+# dubAvid — lồng tiếng mọi video (dubbing any video)
+
+![logo](packaging/icon.png)
+
+Ứng dụng desktop **dubAvid** (gói Python bên trong vẫn tên `ytdub`, lệnh `ytdub` / `ytdub serve` giữ nguyên).
 
 Nhập link YouTube → lấy phụ đề tiếng Anh của chính YouTube → Qwen3.8-Flash gom câu + dịch → edge-tts đọc →
 khớp từng câu vào đúng khung hình → xuất mp4 (tiếng gốc tự nhỏ đi khi có giọng thuyết minh).
 
-## Ứng dụng desktop (Windows / Ubuntu)
+## Ứng dụng desktop dubAvid (Windows / Ubuntu)
 
 Một cửa sổ gồm: cài đặt API Qwen + OmniVoice, thư viện bản dịch các video đã xem (tìm, đọc song ngữ, bấm mốc giờ mở
 YouTube, xuất SRT / TXT / Markdown, xoá), chi phí token, nhật ký. Ứng dụng chạy luôn server cho extension Chrome
 (thay cho `ytdub serve`) → giữ ứng dụng mở trong lúc xem.
 
-- **Ubuntu**: tải `ytdub-<ver>-linux-x86_64.tar.gz` → `tar xzf …` → `./ytdub/install.sh` → mở *ytdub* trong menu.
+- **Ubuntu**: tải `dubavid-<ver>-linux-x86_64.tar.gz` → `tar xzf …` → `./dubavid/install.sh` → mở *dubAvid* trong menu.
   Chạy X11 mà báo thiếu thư viện: `sudo apt install libxcb-cursor0`.
-- **Windows 10/11**: chạy `ytdub-<ver>-windows-setup.exe` (hoặc giải nén bản `.zip`, mở `ytdub.exe`). Cần WebView2
+- **Windows 10/11**: chạy `dubavid-<ver>-windows-setup.exe` (hoặc giải nén bản `.zip`, mở `dubavid.exe`). Cần WebView2
   (có sẵn trên Windows 10/11).
 - Lần đầu: vào *Cài đặt* nhập API key, chọn giọng; *Extension Chrome* chỉ đường cài extension (thư mục kèm theo app).
 - Cấu hình: `~/.config/ytdub/config.json` (Windows `%APPDATA%\ytdub`). Dữ liệu video: `~/.local/share/ytdub`

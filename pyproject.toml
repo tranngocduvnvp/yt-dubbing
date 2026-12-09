@@ -1,7 +1,7 @@
 [project]
 name = "ytdub"
 version = "0.2.0"
-description = "Thuyết minh video YouTube Anh → Việt: phụ đề YouTube → Qwen dịch → edge-tts, khớp khung hình"
+description = "dubAvid — dịch và lồng tiếng Việt cho mọi video (YouTube, TikTok, Douyin…)"
 requires-python = ">=3.10"
 dependencies = [
     "yt-dlp>=2025.1.1",
@@ -27,6 +27,7 @@ build = ["pyinstaller>=6.6", "pillow>=10"]
 [project.scripts]
 ytdub = "ytdub.cli:main"
 ytdub-app = "ytdub.desktop.app:main"
+dubavid = "ytdub.desktop.app:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["ytdub"]

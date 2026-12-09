@@ -379,12 +379,12 @@
     if (!r.ok) {
       serverMsg =
         r.status === 0
-          ? "ytdub: chưa kết nối được server — chạy `ytdub serve` hoặc kiểm tra địa chỉ server trong popup"
+          ? "dubAvid: chưa kết nối được server — mở ứng dụng dubAvid hoặc kiểm tra địa chỉ server trong popup"
           : r.status === 401
-            ? "ytdub: sai token — mở popup, dán đúng YTDUB_TOKEN của server"
+            ? "dubAvid: sai token — mở popup, dán đúng YTDUB_TOKEN của server"
             : r.status
-              ? `ytdub: lỗi server ${r.status}`
-              : `ytdub: ${r.error || "không gọi được extension"}`;
+              ? `dubAvid: lỗi server ${r.status}`
+              : `dubAvid: ${r.error || "không gọi được extension"}`;
       releaseHold();
       return;
     }
@@ -410,7 +410,7 @@
     document.getElementById("ytdub-btn")?.remove();
     ui?.root.remove();
     if (wasOn && ui) {
-      ui.badge.textContent = "ytdub vừa được cập nhật — bấm F5 để bật lại thuyết minh";
+      ui.badge.textContent = "dubAvid vừa được cập nhật — bấm F5 để bật lại thuyết minh";
       ui.badge.style.display = "block";
       setTimeout(() => ui.badge.remove(), 10000);
     } else ui?.badge.remove();
@@ -494,9 +494,9 @@
     setBadge(
       serverMsg ||
         (needGesture ? "🔇 Bấm vào trang một lần để bật tiếng thuyết minh" : "") ||
-        (data?.status === "error" ? `ytdub: ${data.error}` : "") ||
+        (data?.status === "error" ? `dubAvid: ${data.error}` : "") ||
         (hold ? `⏳ ${wait}` : "") ||
-        (data?.note ? `ytdub: ${data.note}` : ""),
+        (data?.note ? `dubAvid: ${data.note}` : ""),
     );
   }
 
