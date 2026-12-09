@@ -145,6 +145,7 @@ def _window(url: str, debug: bool) -> bool:
         return False
 
 
+_QT_APP = None
 APP_ID = "dubavid"  # app_id (Wayland) / WM_CLASS (X11) — khớp tên file dubavid.desktop để dock hiện đúng logo
 
 
@@ -152,11 +153,15 @@ def _qt_identity(icon: Path) -> None:
     """Tạo QApplication trước pywebview (nó dùng lại instance có sẵn) để đặt tên + app_id + icon cửa sổ. Thiếu bước này
     GNOME không tìm được file .desktop tương ứng → dock hiện icon bánh răng."""
     try:
+        from qtpy import QtWebEngineWidgets  # noqa: F401  phải nạp trước khi tạo QApplication (Qt bắt buộc)
         from qtpy.QtGui import QIcon
         from qtpy.QtWidgets import QApplication
     except Exception:  # noqa: BLE001
         return
-    app = QApplication.instance() or QApplication([APP_ID])
+    global _QT_APP
+    # giữ tham chiếu ở mức module: biến cục bộ bị Python dọn ngay khi hàm trả về → QApplication bị huỷ, pywebview tạo
+    # cái mới không tên → app_id "python3" → dock hiện bánh răng
+    _QT_APP = app = QApplication.instance() or QApplication([APP_ID])
     app.setApplicationName(APP_ID)
     app.setApplicationDisplayName("dubAvid")
     app.setDesktopFileName(APP_ID)

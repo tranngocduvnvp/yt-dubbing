@@ -198,7 +198,13 @@ class Desktop:
         raise web.HTTPFound("/app/")
 
     async def index(self, _: web.Request) -> web.Response:
-        return web.FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
+        # gắn ?v=<thời gian sửa file> vào css/js: cửa sổ app giữ cache lâu dài → bản cũ của app.js chạy với
+        # index.html mới (lỗi "Cannot set properties of null")
+        html = (UI_DIR / "index.html").read_text("utf-8")
+        for name in ("app.css", "app.js", "icons.js", "logo.svg"):
+            v = int((UI_DIR / name).stat().st_mtime) if (UI_DIR / name).exists() else 0
+            html = html.replace(f"/app/static/{name}\"", f"/app/static/{name}?v={v}\"")
+        return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     def _info(self) -> dict:
         return {
