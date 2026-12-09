@@ -518,7 +518,8 @@ function syncSettingsUi() {
   const f = form.elements;
   const p = PROVIDERS[f.provider.value] || {};
   // base URL: hiện khi tuỳ chỉnh / Ollama (đổi cổng, máy khác); nhà cung cấp lớn thì ẩn cho gọn
-  $("#base-url-field").classList.toggle("hidden", !["custom", "ollama"].includes(f.provider.value));
+  $("#base-url-field").classList.toggle("hidden", !["custom", "ollama", "colab"].includes(f.provider.value));
+  if (f.provider.value === "colab" && !f.base_url.value) f.base_url.placeholder = "https://….trycloudflare.com/v1";
   $("#thinking-field").classList.toggle("hidden", !PROV_URL().includes("dashscope"));
   const sameKey = f.provider.value === savedProvider && f.api_key.dataset.saved;
   f.api_key.placeholder = p.no_key ? "không cần key" : sameKey ? `Đã lưu (${f.api_key.dataset.saved}) — để trống nếu không đổi` : "dán API key của nhà cung cấp này";
@@ -546,7 +547,8 @@ form.addEventListener("input", (e) => {
     if (p.base_url || e.target.value === "custom") f.base_url.value = p.base_url || "";
     f.model.value = p.model || "";
     $("#models").innerHTML = "";
-    $("#models-hint").textContent = "Bấm Lấy danh sách để xem model của nhà cung cấp này.";
+    $("#models-hint").textContent = p.hint || "Bấm Lấy danh sách để xem model của nhà cung cấp này.";
+    if (e.target.value === "colab" && +f.concurrency.value > 2) f.concurrency.value = 2; // 1 GPU T4: 2 lượt song song
   }
   syncSettingsUi();
   dirty();

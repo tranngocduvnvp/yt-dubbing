@@ -25,6 +25,9 @@ PROVIDERS: dict[str, dict] = {
                    "key_url": "https://openrouter.ai/keys"},
     "ollama": {"name": "Ollama (chạy trên máy)", "base_url": "http://127.0.0.1:11434/v1", "model": "",
                "key_url": "", "no_key": True},
+    # colab/llm_colab.ipynb: Ollama trên GPU Colab + cổng API có token (colab/llm_proxy.py) qua Cloudflare Tunnel
+    "colab": {"name": "Colab / máy riêng (notebook llm_colab)", "base_url": "", "model": "qwen3.5:9b", "key_url": "",
+              "hint": "Base URL + token + model do ô cuối notebook colab/llm_colab.ipynb in ra"},
     "custom": {"name": "Tuỳ chỉnh (tương thích OpenAI)", "base_url": "", "model": "", "key_url": ""},
 }
 
@@ -37,7 +40,7 @@ def detect(base_url: str) -> str:
             return pid
     for pid, host in (("qwen_intl", "dashscope-intl"), ("qwen_cn", "dashscope.aliyuncs"), ("openai", "api.openai.com"),
                       ("gemini", "generativelanguage"), ("groq", "groq.com"), ("deepseek", "deepseek.com"),
-                      ("openrouter", "openrouter.ai"), ("ollama", ":11434")):
+                      ("openrouter", "openrouter.ai"), ("ollama", ":11434"), ("colab", "trycloudflare.com")):
         if host in u:
             return pid
     return "custom"
