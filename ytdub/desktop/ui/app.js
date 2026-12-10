@@ -1219,6 +1219,7 @@ $("#srv-tabs").onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   srvKind = b.dataset.k;
+  $("#colab-link").hidden = true;
   renderServers();
 };
 $("#local-form").addEventListener("change", () => (srvPick[srvKind] = readPick(srvKind)));
@@ -1237,8 +1238,13 @@ $("#local-log-btn").onclick = () => {
 };
 $("#colab-open").onclick = async () => {
   const r = await api(`/api/admin/servers/${srvKind}/colab`, { method: "POST", body: {} }).catch((e) => ({ ok: false, error: e.message }));
-  toast(r.ok ? "Đã mở Colab trên trình duyệt — bấm Runtime → Run all" : r.error, r.ok ? "info" : "bad", 5000);
+  toast(r.ok ? "Đang mở Colab trên trình duyệt — bấm Runtime → Run all" : r.error, r.ok ? "info" : "bad", 5000);
+  if (r.url) {
+    $("#colab-url").textContent = r.url;
+    $("#colab-link").hidden = false;
+  }
 };
+$("#colab-copy").onclick = () => copyText($("#colab-url").textContent);
 $("#colab-text").addEventListener("paste", () => setTimeout(() => $("#colab-connect").click(), 50));
 $("#colab-connect").onclick = async () => {
   const out = $("#colab-out");

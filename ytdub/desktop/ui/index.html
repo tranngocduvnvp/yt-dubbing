@@ -200,7 +200,9 @@
         <div class="card srv-opt" id="opt-colab">
           <div class="srv-opt-head"><div class="set-icon colab"><i data-icon="globe"></i></div><div><h3>Chạy trên Google Colab</h3><p class="muted small">GPU T4 miễn phí của Google. Máy bạn không cần GPU.</p></div></div>
           <ol class="srv-steps">
-            <li><button class="btn" id="colab-open"><i data-icon="link"></i>Mở notebook trên Colab</button></li>
+            <li><button class="btn" id="colab-open"><i data-icon="link"></i>Mở notebook trên Colab</button>
+              <div class="muted small" id="colab-link" hidden>Trình duyệt không mở? Chép link này dán vào trình duyệt:
+                <code id="colab-url"></code> <button class="btn" id="colab-copy">Chép link</button></div></li>
             <li>Trên Colab: <b>Runtime → Change runtime type → T4 GPU</b>, rồi <b>Runtime → Run all</b>. Chờ 3–5 phút.</li>
             <li>Ô cuối in ra một dòng <code>dubavid://connect?…</code>. Chép dòng đó, dán vào đây:
               <textarea id="colab-text" rows="3" spellcheck="false" placeholder="dubavid://connect?kind=…&amp;url=https://….trycloudflare.com&amp;token=…"></textarea>

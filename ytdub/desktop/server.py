@@ -98,7 +98,24 @@ def open_external(target: str) -> None:
     elif sys.platform == "darwin":
         subprocess.Popen(["open", target], env=_clean_env())
     else:
-        subprocess.Popen(["xdg-open", target], env=_clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env = _clean_env()
+        # Ưu tiên XDG portal: dịch vụ của phiên đăng nhập mở link bằng trình duyệt mặc định, nên vẫn chạy được khi app bị
+        # khởi động trong môi trường hạn chế (NoNewPrivs/sandbox) — ở đó Chrome do xdg-open gọi sẽ tự thoát mà xdg-open
+        # vẫn báo thành công.
+        if "://" in target and shutil.which("gdbus"):
+            try:
+                r = subprocess.run(
+                    ["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                     "--object-path", "/org/freedesktop/portal/desktop",
+                     "--method", "org.freedesktop.portal.OpenURI.OpenURI", "", target, "{}"],
+                    env=env, capture_output=True, text=True, timeout=10,
+                )
+                if r.returncode == 0:
+                    return
+                print(f"[app] portal OpenURI lỗi: {r.stderr.strip()}", file=sys.stderr)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"[app] portal OpenURI lỗi: {e}", file=sys.stderr)
+        subprocess.Popen(["xdg-open", target], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def install_extension(data: Path) -> Path:
@@ -575,7 +592,12 @@ class Desktop:
                     self.cfg.servers = {**self.cfg.servers, kind: ""}
                     cfgmod.save(self.cfg)
             elif action == "colab":
-                open_external(runtimes.colab_url(kind))
+                url = runtimes.colab_url(kind)
+                try:
+                    await asyncio.to_thread(open_external, url)
+                except OSError as e:
+                    return web.json_response({"ok": False, "error": _err(e), "url": url})
+                return web.json_response({"ok": True, "url": url})
             elif action == "connect":
                 res = await self.servers.connect_colab(kind, str(d.get("text") or ""))
                 return web.json_response({"ok": True, **res, **self._info()})
