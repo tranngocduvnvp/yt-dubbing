@@ -130,6 +130,9 @@ print("\\n" + "=" * 70)
 print("Ứng dụng ytdub → Cài đặt → Whisper:\\n")
 print(f"  Địa chỉ server Whisper:  {URL}")
 print(f"  Token Whisper:           {TOKEN}")
+print("\\nCách nhanh: dubAvid → tab Máy chủ → STT → Google Colab → dán dòng dưới đây → Kết nối:\\n")
+import urllib.parse as _up
+print("dubavid://connect?" + _up.urlencode({"kind": "stt", "url": URL, "token": TOKEN}))
 print("=" * 70)
 """, hide=True),
     code("""

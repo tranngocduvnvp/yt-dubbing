@@ -142,6 +142,9 @@ print(requests.get(URL + "/health", headers=H, timeout=10).json())
 print("\\n" + "=" * 70)
 print("Dán 3 dòng sau vào file .env của ytdub:\\n")
 print(f"TTS_ENGINE=omnivoice\\nOMNIVOICE_URL={URL}\\nOMNIVOICE_TOKEN={TOKEN}")
+print("\\nCách nhanh: dubAvid → tab Máy chủ → TTS → Google Colab → dán dòng dưới đây → Kết nối:\\n")
+import urllib.parse as _up
+print("dubavid://connect?" + _up.urlencode({"kind": "tts", "url": URL, "token": TOKEN}))
 print("=" * 70)
 """, hide=True),
     code("""

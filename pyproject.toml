@@ -11,6 +11,7 @@ dependencies = [
     "imageio-ffmpeg>=0.5",
     "python-dotenv>=1.0",
     "aiohttp>=3.9",
+    "zstandard>=0.22",  # giải nén Ollama (.tar.zst) khi tab Máy chủ tự cài LLM trên máy
     "curl_cffi>=0.11",  # yt-dlp giả trình duyệt khi tải TikTok / Douyin (không có thì bị 403)
     "secretstorage>=3.3; sys_platform == 'linux'",  # yt-dlp giải mã cookie Chrome trên Linux (Douyin)
 ]

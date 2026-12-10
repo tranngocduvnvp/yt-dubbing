@@ -21,7 +21,7 @@ datas += collect_data_files("edge_tts")
 datas += collect_data_files("webview")
 datas += collect_data_files("curl_cffi")
 
-hidden = collect_submodules("yt_dlp") + collect_submodules("edge_tts") + collect_submodules("curl_cffi") + ["webview"]
+hidden = collect_submodules("yt_dlp") + collect_submodules("edge_tts") + collect_submodules("curl_cffi") + ["webview", "zstandard"]
 hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms"] if WIN else ["webview.platforms.qt"]
 
 excludes = ["tkinter", "pytest", "matplotlib", "IPython", "PIL"]

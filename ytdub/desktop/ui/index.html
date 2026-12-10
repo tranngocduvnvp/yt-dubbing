@@ -23,6 +23,7 @@
       <button data-page="home" class="active"><i data-icon="home"></i><span>Tổng quan</span></button>
       <button data-page="dub"><i data-icon="wand"></i><span>Dịch video</span><b class="count hot" id="nav-jobs"></b></button>
       <button data-page="library"><i data-icon="library"></i><span>Thư viện</span><b class="count" id="nav-count"></b></button>
+      <button data-page="servers"><i data-icon="server"></i><span>Máy chủ</span><b class="dot-run hidden" id="nav-srv"></b></button>
       <button data-page="settings"><i data-icon="settings"></i><span>Cài đặt</span><b class="dot-warn hidden" id="nav-warn"></b></button>
       <button data-page="extension"><i data-icon="puzzle"></i><span>Extension Chrome</span></button>
       <button data-page="logs"><i data-icon="terminal"></i><span>Nhật ký</span></button>
@@ -162,6 +163,53 @@
         <h3>Chưa có video nào</h3>
         <p class="muted">Mở một video YouTube tiếng Anh trên Chrome, bấm nút <b>TM</b> trên thanh điều khiển. Bản dịch sẽ hiện ở đây.</p>
         <button class="btn" data-goto="extension">Cài extension</button>
+      </div>
+    </section>
+
+    <!-- ============ MÁY CHỦ ============ -->
+    <section class="page" id="page-servers">
+      <header class="page-head">
+        <div>
+          <h1>Máy chủ</h1>
+          <p class="muted">Chạy 3 bộ não của dubAvid: ngay trên máy này, hoặc trên Google Colab miễn phí.</p>
+        </div>
+        <div class="gpu-pill" id="gpu-pill"></div>
+      </header>
+      <div class="srv-tabs" id="srv-tabs">
+        <button data-k="llm" class="on"><i data-icon="sparkle"></i><span><b>LLM</b><small>Dịch phụ đề</small></span><em class="st" data-st="llm"></em></button>
+        <button data-k="stt"><i data-icon="ear"></i><span><b>STT</b><small>Whisper nghe lời nói</small></span><em class="st" data-st="stt"></em></button>
+        <button data-k="tts"><i data-icon="mic"></i><span><b>TTS</b><small>OmniVoice đọc giọng Việt</small></span><em class="st" data-st="tts"></em></button>
+      </div>
+      <div class="srv-now" id="srv-now"></div>
+      <div class="srv-grid">
+        <div class="card srv-opt" id="opt-local">
+          <div class="srv-opt-head"><div class="set-icon app"><i data-icon="cpu"></i></div><div><h3>Chạy trên máy này</h3><p class="muted small" id="local-sub"></p></div></div>
+          <div id="local-form"></div>
+          <div class="srv-run hidden" id="local-run">
+            <div class="srv-stage"><span class="spin"></span><span id="local-stage"></span><b id="local-pct"></b></div>
+            <div class="progress" id="local-bar"><span></span></div>
+          </div>
+          <div class="err small hidden" id="local-err"></div>
+          <div class="srv-actions">
+            <button class="btn primary" id="local-start"><i data-icon="play"></i><span>Cài &amp; chạy</span></button>
+            <button class="btn ghost hidden" id="local-stop"><i data-icon="stop"></i>Dừng</button>
+            <button class="btn ghost sm" id="local-log-btn"><i data-icon="terminal"></i>Nhật ký</button>
+          </div>
+          <pre class="srv-log hidden" id="local-log"></pre>
+        </div>
+        <div class="card srv-opt" id="opt-colab">
+          <div class="srv-opt-head"><div class="set-icon colab"><i data-icon="globe"></i></div><div><h3>Chạy trên Google Colab</h3><p class="muted small">GPU T4 miễn phí của Google. Máy bạn không cần GPU.</p></div></div>
+          <ol class="srv-steps">
+            <li><button class="btn" id="colab-open"><i data-icon="link"></i>Mở notebook trên Colab</button></li>
+            <li>Trên Colab: <b>Runtime → Change runtime type → T4 GPU</b>, rồi <b>Runtime → Run all</b>. Chờ 3–5 phút.</li>
+            <li>Ô cuối in ra một dòng <code>dubavid://connect?…</code>. Chép dòng đó, dán vào đây:
+              <textarea id="colab-text" rows="3" spellcheck="false" placeholder="dubavid://connect?kind=…&amp;url=https://….trycloudflare.com&amp;token=…"></textarea>
+              <button class="btn primary" id="colab-connect"><i data-icon="plug"></i>Kết nối</button>
+              <span class="test-out" id="colab-out"></span>
+            </li>
+          </ol>
+          <p class="muted small">Giữ tab Colab mở trong lúc dùng. Colab ngắt thì <i>Run all</i> lại và dán dòng mới.</p>
+        </div>
       </div>
     </section>
 

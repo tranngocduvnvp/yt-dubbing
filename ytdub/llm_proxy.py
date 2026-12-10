@@ -26,6 +26,7 @@ import aiohttp
 from aiohttp import web
 
 ARGS: argparse.Namespace
+SESSION = web.AppKey("session", aiohttp.ClientSession)
 EARLY_HEADERS_S = 80  # chưa xong sau bấy nhiêu giây → gửi header + giữ kết nối (Cloudflare cắt ở 100 s)
 
 
@@ -42,14 +43,14 @@ async def auth(request: web.Request, handler):
 
 
 async def health(request: web.Request) -> web.Response:
-    s: aiohttp.ClientSession = request.app["s"]
+    s: aiohttp.ClientSession = request.app[SESSION]
     async with s.get(f"{ARGS.ollama}/api/version") as r:
         ver = (await r.json()).get("version")
     return web.json_response({"ok": True, "model": ARGS.model, "ollama": ver, "num_ctx": ARGS.num_ctx})
 
 
 async def models(request: web.Request) -> web.Response:
-    s: aiohttp.ClientSession = request.app["s"]
+    s: aiohttp.ClientSession = request.app[SESSION]
     async with s.get(f"{ARGS.ollama}/api/tags") as r:
         tags = (await r.json()).get("models") or []
     return web.json_response({"object": "list", "data": [
@@ -100,7 +101,7 @@ async def chat(request: web.Request) -> web.StreamResponse:
         return web.json_response({"error": {"message": "stream chưa hỗ trợ"}}, status=400)
     req = to_native(body)
     t0 = time.time()
-    task = asyncio.ensure_future(call_ollama(request.app["s"], req))
+    task = asyncio.ensure_future(call_ollama(request.app[SESSION], req))
     done, _ = await asyncio.wait({task}, timeout=EARLY_HEADERS_S)
     if done:
         status, data = task.result()
@@ -123,11 +124,11 @@ async def chat(request: web.Request) -> web.StreamResponse:
 
 
 async def on_start(app: web.Application) -> None:
-    app["s"] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1800))
+    app[SESSION] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1800))
 
 
 async def on_stop(app: web.Application) -> None:
-    await app["s"].close()
+    await app[SESSION].close()
 
 
 def main() -> None:
@@ -141,17 +142,34 @@ def main() -> None:
     p.add_argument("--num-ctx", type=int, default=16384, help="cửa sổ ngữ cảnh (lô 30 câu cần ~6–8 nghìn token)")
     p.add_argument("--think", choices=["off", "on", "auto"], default="off", help="chế độ suy nghĩ của model")
     p.add_argument("--early-headers", type=float, default=80, help=argparse.SUPPRESS)  # để test
-    ARGS = p.parse_args()
-    global EARLY_HEADERS_S
-    EARLY_HEADERS_S = ARGS.early_headers
+    args = p.parse_args()
+    app = build_app(args)
+    log(f"dubAvid LLM proxy · http://{args.host}:{args.port}/v1 → Ollama {args.ollama} · model {args.model}")
+    web.run_app(app, host=args.host, port=args.port, print=None)
+
+
+def build_app(args: argparse.Namespace) -> web.Application:
+    """App aiohttp của cổng (chạy riêng, hoặc gắn vào server ứng dụng desktop bằng add_subapp)."""
+    global ARGS, EARLY_HEADERS_S
+    ARGS = args
+    EARLY_HEADERS_S = getattr(args, "early_headers", 80)
     app = web.Application(middlewares=[auth], client_max_size=32 * 1024**2)
     app.on_startup.append(on_start)
     app.on_cleanup.append(on_stop)
     app.router.add_get("/health", health)
     app.router.add_get("/v1/models", models)
     app.router.add_post("/v1/chat/completions", chat)
-    log(f"dubAvid LLM proxy · http://{ARGS.host}:{ARGS.port}/v1 → Ollama {ARGS.ollama} · model {ARGS.model}")
-    web.run_app(app, host=ARGS.host, port=ARGS.port, print=None)
+    return app
+
+
+def embedded(model: str = "qwen3.5:9b", ollama: str = "http://127.0.0.1:11434") -> web.Application:
+    """Cổng chạy trong ứng dụng desktop, không token (chỉ nghe 127.0.0.1). Đổi model: set_model()."""
+    return build_app(argparse.Namespace(host="127.0.0.1", port=0, ollama=ollama, model=model, token="",
+                                        num_ctx=16384, think="off", early_headers=600))
+
+
+def set_model(model: str) -> None:
+    ARGS.model = model
 
 
 if __name__ == "__main__":

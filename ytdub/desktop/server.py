@@ -22,12 +22,13 @@ import aiohttp
 from aiohttp import web
 from openai import AsyncOpenAI
 
-from .. import __version__, asr, bilingual, douyin, providers, subs, tiktok
+from .. import __version__, asr, bilingual, douyin, llm_proxy, providers, subs, tiktok
 from ..translate import Translator, parse_json
 from ..live import RECONFIGURE, RUNTIME, VIDEOS, make_app
 from ..pipeline import omni_voice_sps
 from . import config as cfgmod
 from . import jobs as jobmod
+from . import runtimes
 from . import library
 
 UI_DIR = Path(__file__).parent / "ui"
@@ -132,6 +133,9 @@ class Desktop:
         self.probe_cache: dict[str, dict] = {}  # id → info yt-dlp (dịch offline dùng lại, khỏi hỏi YouTube lần 2)
         self.sessions: dict[str, tuple] = {}  # id → (info thô, phiên yt-dlp) của TikTok / Douyin… để tải video
         self.jobs = jobmod.JobManager(self)
+        # LLM chạy trên máy (Ollama) gọi qua /llm/v1: tắt chế độ suy nghĩ, ép JSON — xem ytdub/llm_proxy.py
+        self.app.add_subapp("/llm/", llm_proxy.embedded(cfg.model if cfg.provider == "local" else "qwen3.5:9b"))
+        self.servers = runtimes.Manager(self)
         self._routes()
         self._apply_task: asyncio.Task | None = None
 
@@ -188,6 +192,8 @@ class Desktop:
         r.add_post("/api/admin/probe", self.probe)
         r.add_post("/api/admin/preview", self.preview)
         r.add_post("/api/admin/test-asr", self.test_asr)
+        r.add_get("/api/admin/servers", self.servers_state)
+        r.add_post("/api/admin/servers/{kind}/{action}", self.servers_action)
         r.add_get("/api/admin/jobs", self.list_jobs)
         r.add_post("/api/admin/jobs", self.new_job)
         r.add_post("/api/admin/jobs/{jid}/cancel", self.cancel_job)
@@ -550,6 +556,34 @@ class Desktop:
         except Exception as e:
             raise web.HTTPInternalServerError(text=_err(e)) from None
         return web.Response(body=img, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    # ---------- tab Máy chủ ----------
+    async def servers_state(self, _: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(self.servers.public))
+
+    async def servers_action(self, request: web.Request) -> web.Response:
+        kind, action = request.match_info["kind"], request.match_info["action"]
+        if kind not in ("llm", "stt", "tts"):
+            raise web.HTTPBadRequest(text="kind")
+        d = await _body(request)
+        try:
+            if action == "start":
+                self.servers.start_local(kind, {k: v for k, v in d.items() if k in ("model", "voice")})
+            elif action == "stop":
+                await self.servers.stop_local(kind)
+                if self.cfg.servers.get(kind) == "local":
+                    self.cfg.servers = {**self.cfg.servers, kind: ""}
+                    cfgmod.save(self.cfg)
+            elif action == "colab":
+                open_external(runtimes.colab_url(kind))
+            elif action == "connect":
+                res = await self.servers.connect_colab(kind, str(d.get("text") or ""))
+                return web.json_response({"ok": True, **res, **self._info()})
+            else:
+                raise web.HTTPBadRequest(text="action")
+        except (ValueError, RuntimeError, OSError, aiohttp.ClientError) as e:
+            return web.json_response({"ok": False, "error": _err(e)})
+        return web.json_response({"ok": True})
 
     async def test_asr(self, request: web.Request) -> web.Response:
         d = await _body(request)

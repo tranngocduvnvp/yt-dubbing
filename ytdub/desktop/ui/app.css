@@ -402,3 +402,45 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px;
 .set-icon.asr { background: linear-gradient(135deg, #18b7a0, #6aa8ff); }
 .job.nospeech .st { color: var(--info); font-weight: 700; }
 .brand-a { font-weight: 800; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* ---------- máy chủ ---------- */
+.dot-run { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(47, 210, 124, .15); }
+.gpu-pill { font-size: 12.5px; padding: 7px 12px; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+.gpu-pill b { color: var(--text); }
+.srv-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
+.srv-tabs button { all: unset; cursor: pointer; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--r); background: var(--panel); border: 1.5px solid var(--line); transition: border-color .15s, background .15s; position: relative; }
+.srv-tabs button:hover { border-color: var(--line-2); }
+.srv-tabs button.on { border-color: var(--accent); background: var(--accent-soft); }
+.srv-tabs button > i { width: 36px; height: 36px; padding: 8px; border-radius: 10px; background: var(--soft); color: var(--accent); }
+.srv-tabs b { display: block; font-size: 15px; }
+.srv-tabs small { color: var(--muted); font-size: 12px; }
+.srv-tabs .st { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; background: var(--soft); color: var(--muted); white-space: nowrap; }
+.srv-tabs .st.run { background: rgba(47, 210, 124, .12); color: var(--ok); }
+.srv-tabs .st.busy { background: rgba(255, 181, 71, .12); color: var(--warn); }
+.srv-tabs .st.bad { background: rgba(255, 93, 108, .12); color: var(--bad); }
+.srv-tabs .st.colab { background: rgba(106, 168, 255, .12); color: var(--info); }
+.srv-now { font-size: 13px; color: var(--muted); padding: 10px 14px; border-radius: var(--r-sm); background: var(--panel); border: 1px solid var(--line); margin-bottom: 14px; }
+.srv-now b { color: var(--text); }
+.srv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+.srv-opt { margin: 0; display: flex; flex-direction: column; gap: 14px; }
+.srv-opt.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.srv-opt-head { display: flex; gap: 12px; align-items: center; }
+.set-icon.colab { background: linear-gradient(135deg, #f9ab00, #e8710a); }
+.srv-choice { display: flex; flex-direction: column; gap: 8px; }
+.srv-choice label { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
+.srv-choice label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.srv-choice small { color: var(--muted); font-size: 12px; display: block; }
+.srv-choice em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--ok); }
+.srv-choice input { accent-color: var(--accent); }
+.srv-stage { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.srv-stage b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+.srv-run.done .spin { animation: none; border-color: var(--ok); background: var(--ok); }
+.srv-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.srv-log { margin: 0; max-height: 260px; overflow: auto; background: #07090d; color: #c9d1d9; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
+.srv-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; }
+.srv-steps li { padding-left: 4px; }
+.srv-steps textarea { display: block; width: 100%; margin: 8px 0; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: 12px/1.5 var(--mono); resize: vertical; outline: none; }
+.srv-steps textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+@media (max-width: 1080px) { .srv-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

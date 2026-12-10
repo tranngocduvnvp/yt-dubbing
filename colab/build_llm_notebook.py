@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).parent
-PROXY = (HERE / "llm_proxy.py").read_text("utf-8")
+PROXY = (HERE.parent / "ytdub" / "llm_proxy.py").read_text("utf-8")
 
 
 def md(src: str) -> dict:
@@ -167,6 +167,9 @@ print("dubAvid → Cài đặt → Mô hình dịch → Nhà cung cấp: Colab /
 print(f"  Base URL:  {URL}/v1")
 print(f"  API key:   {TOKEN}")
 print(f"  Model:     {MODEL_ID}")
+print("\\nCách nhanh: dubAvid → tab Máy chủ → LLM → Google Colab → dán dòng dưới đây → Kết nối:\\n")
+import urllib.parse as _up
+print("dubavid://connect?" + _up.urlencode({"kind": "llm", "url": URL + "/v1", "token": TOKEN, "model": MODEL_ID}))
 print("\\n  Ứng dụng → Cài đặt → Ứng dụng → Số lượt gọi LLM song song: 2")
 print("=" * 70)
 """, hide=True),

@@ -25,6 +25,9 @@ PROVIDERS: dict[str, dict] = {
                    "key_url": "https://openrouter.ai/keys"},
     "ollama": {"name": "Ollama (chạy trên máy)", "base_url": "http://127.0.0.1:11434/v1", "model": "",
                "key_url": "", "no_key": True},
+    # tab Máy chủ → LLM → Máy này: Ollama do ứng dụng tự chạy, gọi qua cổng /llm/v1 của chính server app
+    "local": {"name": "Máy này (dubAvid tự chạy Ollama)", "base_url": "", "model": "qwen3.5:9b", "key_url": "",
+              "no_key": True, "hint": "Cài + chạy ở tab Máy chủ → LLM → Chạy trên máy này"},
     # colab/llm_colab.ipynb: Ollama trên GPU Colab + cổng API có token (colab/llm_proxy.py) qua Cloudflare Tunnel
     "colab": {"name": "Colab / máy riêng (notebook llm_colab)", "base_url": "", "model": "qwen3.5:9b", "key_url": "",
               "hint": "Base URL + token + model do ô cuối notebook colab/llm_colab.ipynb in ra"},
@@ -40,7 +43,7 @@ def detect(base_url: str) -> str:
             return pid
     for pid, host in (("qwen_intl", "dashscope-intl"), ("qwen_cn", "dashscope.aliyuncs"), ("openai", "api.openai.com"),
                       ("gemini", "generativelanguage"), ("groq", "groq.com"), ("deepseek", "deepseek.com"),
-                      ("openrouter", "openrouter.ai"), ("ollama", ":11434"), ("colab", "trycloudflare.com")):
+                      ("openrouter", "openrouter.ai"), ("ollama", ":11434"), ("colab", "trycloudflare.com"), ("local", "/llm/v1")):
         if host in u:
             return pid
     return "custom"

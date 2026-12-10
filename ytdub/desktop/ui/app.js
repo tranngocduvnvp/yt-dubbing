@@ -134,6 +134,7 @@ function go(p) {
   if (p === "library") loadLibrary();
   if (p === "home") refreshHome();
   if (p === "logs") pollLogs();
+  if (p === "servers") pollServers();
 }
 document.addEventListener("click", (e) => {
   const g = e.target.closest("[data-goto]");
@@ -1091,3 +1092,176 @@ setInterval(() => {
   const active = JOBS.some((j) => j.state === "running" || j.state === "queued");
   if (active || page === "dub") pollJobs();
 }, 1500);
+
+// =====================================================================
+// Máy chủ: LLM / STT / TTS — chạy trên máy này hoặc Google Colab
+// =====================================================================
+let SRV = null;
+let srvKind = "llm";
+const srvPick = {}; // lựa chọn đang chọn trong form (model / giọng) theo dịch vụ
+const SRV_INFO = {
+  llm: { name: "LLM dịch", local: "Ollama + model mở. Cần GPU NVIDIA ≥ 6 GB cho tốc độ dùng được." },
+  stt: { name: "Whisper", local: "faster-whisper (~1–2 GB thư viện + 1.6 GB model). GPU nhanh, CPU chậm." },
+  tts: { name: "OmniVoice", local: "torch + OmniVoice (~5 GB). Cần GPU NVIDIA ≥ 8 GB." },
+};
+const RUNNING = (s) => ["installing", "starting"].includes(s.state);
+
+function srvBadge(kind) {
+  const s = SRV.services[kind];
+  const mode = SRV.modes[kind];
+  if (s.state === "running") return ["run", "Máy này ✓"];
+  if (RUNNING(s)) return ["busy", s.progress != null ? `${Math.round(s.progress * 100)}%` : "Đang chạy…"];
+  if (s.state === "error") return ["bad", "Lỗi"];
+  if (mode === "colab") return ["colab", "Colab"];
+  return ["", kind === "llm" && !["local", "colab"].includes(SRV.current.llm.provider) ? "API" : kind === "tts" && SRV.current.tts.engine !== "omnivoice" ? "edge-tts" : "—"];
+}
+
+function srvNow(kind) {
+  const c = SRV.current;
+  if (kind === "llm") {
+    const p = (PROVIDERS[c.llm.provider]?.name || c.llm.provider || "?");
+    return `Đang dùng: <b>${esc(p)}</b> · model <b>${esc(c.llm.model)}</b>`;
+  }
+  if (kind === "stt") return `Đang dùng: <b>${esc(c.stt.url || "chưa có")}</b>`;
+  return c.tts.engine === "omnivoice" ? `Đang dùng: <b>OmniVoice</b> ở <b>${esc(c.tts.url || "?")}</b>`
+    : "Đang dùng: <b>edge-tts</b> (miễn phí, không cần máy chủ). Chạy OmniVoice để có giọng tự nhiên hơn.";
+}
+
+function localForm(kind) {
+  const prev = srvPick[kind] || {};
+  if (kind === "llm") {
+    const cur = prev.model || (SRV.current.llm.provider === "local" ? SRV.current.llm.model : SRV.llm_recommend);
+    return `<div class="srv-choice">${SRV.llm_models.map((m) => `<label><input type="radio" name="srv-model" value="${m.id}" ${m.id === cur ? "checked" : ""}>
+      <span><b>${m.name}</b> · ${m.size} GB<small>${esc(m.note)} · cần ~${m.vram} GB VRAM</small></span>${m.id === SRV.llm_recommend ? "<em>Hợp máy này</em>" : ""}</label>`).join("")}</div>`;
+  }
+  if (kind === "stt") {
+    const cur = prev.model || "large-v3-turbo";
+    return `<label class="field"><span>Model Whisper</span><select class="select" id="srv-stt-model">${SRV.stt_models.map((m) =>
+      `<option ${m === cur ? "selected" : ""}>${m}</option>`).join("")}</select><small class="muted">large-v3-turbo: nhanh, chính xác gần bằng large-v3.</small></label>`;
+  }
+  const cur = prev.voice || "vi-VN-HoaiMyNeural";
+  return `<div class="srv-choice">${Object.entries(SRV.tts_voices).map(([v, n]) => `<label><input type="radio" name="srv-voice" value="${v}" ${v === cur ? "checked" : ""}>
+    <span><b>${esc(n)}</b><small>Giọng mẫu để OmniVoice bắt chước</small></span></label>`).join("")}</div>`;
+}
+
+function readPick(kind) {
+  if (kind === "llm") return { model: $('input[name="srv-model"]:checked')?.value };
+  if (kind === "stt") return { model: $("#srv-stt-model")?.value };
+  return { voice: $('input[name="srv-voice"]:checked')?.value };
+}
+
+let srvFormKind = null;
+function renderServers() {
+  if (!SRV) return;
+  const g = SRV.gpu;
+  $("#gpu-pill").innerHTML = g.nvidia ? `GPU: <b>${esc(g.name)}</b>${g.vram ? ` · ${g.vram} GB` : ""}` : "Không thấy GPU NVIDIA · chạy local sẽ rất chậm";
+  for (const k of ["llm", "stt", "tts"]) {
+    const [cls, txt] = srvBadge(k);
+    const el = $(`.st[data-st="${k}"]`);
+    el.className = `st ${cls}`;
+    el.textContent = txt;
+  }
+  $$("#srv-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.k === srvKind));
+  const anyRun = Object.values(SRV.services).some((s) => s.state === "running" || RUNNING(s));
+  $("#nav-srv").classList.toggle("hidden", !anyRun);
+
+  const s = SRV.services[srvKind];
+  $("#srv-now").innerHTML = srvNow(srvKind);
+  $("#local-sub").textContent = SRV_INFO[srvKind].local;
+  if (srvFormKind !== srvKind) { // đổi tab mới vẽ lại form (giữ lựa chọn đang chọn khi chỉ cập nhật trạng thái)
+    $("#local-form").innerHTML = localForm(srvKind);
+    srvFormKind = srvKind;
+    $("#colab-text").value = "";
+    $("#colab-out").textContent = "";
+  }
+  const busy = RUNNING(s);
+  const on = s.state === "running";
+  $("#local-run").classList.toggle("hidden", !busy && !on);
+  $("#local-run").classList.toggle("done", on);
+  $("#local-stage").textContent = s.stage;
+  $("#local-pct").textContent = busy && s.progress != null ? `${Math.round(s.progress * 100)}%` : "";
+  const bar = $("#local-bar");
+  bar.classList.toggle("hidden", on);
+  bar.classList.toggle("busy", busy && s.progress == null);
+  $("span", bar).style.width = `${Math.max(3, (s.progress ?? 1) * 100)}%`;
+  $("#local-err").classList.toggle("hidden", s.state !== "error");
+  $("#local-err").textContent = s.error;
+  $("#local-start").classList.toggle("hidden", busy || on);
+  $("#local-start span").textContent = SRV.installed[srvKind] ? "Chạy" : "Cài & chạy";
+  $("#local-stop").classList.toggle("hidden", !busy && !(on && (s.ours || srvKind === "llm")));
+  $$("#local-form input, #local-form select").forEach((x) => (x.disabled = busy || on));
+  const log = $("#local-log");
+  if (!log.classList.contains("hidden")) {
+    const stick = log.scrollTop + log.clientHeight > log.scrollHeight - 20;
+    log.textContent = s.log.join("\n") || "(chưa có gì)";
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+  $("#opt-local").classList.toggle("active", on || busy);
+  $("#opt-colab").classList.toggle("active", !on && !busy && SRV.modes[srvKind] === "colab");
+}
+
+async function pollServers() {
+  const before = SRV ? Object.fromEntries(Object.entries(SRV.services).map(([k, s]) => [k, s.state])) : {};
+  try {
+    SRV = await api("/api/admin/servers");
+  } catch {
+    return;
+  }
+  // vừa chạy xong → cấu hình (model / địa chỉ) đã đổi ở server → nạp lại cho trang Cài đặt + Tổng quan
+  if (Object.entries(SRV.services).some(([k, s]) => s.state === "running" && before[k] && before[k] !== "running")) {
+    await loadInfo().catch(() => {});
+    toast("Máy chủ đã chạy — cấu hình đã cập nhật");
+  }
+  renderServers();
+}
+
+$("#srv-tabs").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  srvKind = b.dataset.k;
+  renderServers();
+};
+$("#local-form").addEventListener("change", () => (srvPick[srvKind] = readPick(srvKind)));
+$("#local-start").onclick = async () => {
+  const r = await api(`/api/admin/servers/${srvKind}/start`, { method: "POST", body: readPick(srvKind) }).catch((e) => ({ ok: false, error: e.message }));
+  if (!r.ok) toast(r.error, "bad", 6000);
+  pollServers();
+};
+$("#local-stop").onclick = async () => {
+  await api(`/api/admin/servers/${srvKind}/stop`, { method: "POST", body: {} }).catch(() => {});
+  pollServers();
+};
+$("#local-log-btn").onclick = () => {
+  $("#local-log").classList.toggle("hidden");
+  renderServers();
+};
+$("#colab-open").onclick = async () => {
+  const r = await api(`/api/admin/servers/${srvKind}/colab`, { method: "POST", body: {} }).catch((e) => ({ ok: false, error: e.message }));
+  toast(r.ok ? "Đã mở Colab trên trình duyệt — bấm Runtime → Run all" : r.error, r.ok ? "info" : "bad", 5000);
+};
+$("#colab-text").addEventListener("paste", () => setTimeout(() => $("#colab-connect").click(), 50));
+$("#colab-connect").onclick = async () => {
+  const out = $("#colab-out");
+  out.className = "test-out";
+  out.textContent = "Đang kiểm tra…";
+  $("#colab-connect").disabled = true;
+  try {
+    const r = await api(`/api/admin/servers/${srvKind}/connect`, { method: "POST", body: { text: $("#colab-text").value } });
+    if (!r.ok) throw new Error(r.error);
+    out.className = "test-out ok";
+    out.textContent = `✓ Đã kết nối ${r.url}${r.model ? ` · ${r.model}` : ""}`;
+    INFO = { ...INFO, ...r };
+    fillSettings(INFO.config);
+    toast(`${SRV_INFO[srvKind].name} dùng Google Colab`);
+  } catch (e) {
+    out.className = "test-out bad";
+    out.textContent = `✗ ${e.message}`;
+  } finally {
+    $("#colab-connect").disabled = false;
+    pollServers();
+  }
+};
+setInterval(() => {
+  if (page === "servers" || (SRV && Object.values(SRV.services).some(RUNNING))) pollServers();
+}, 1500);
+pollServers();

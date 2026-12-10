@@ -72,16 +72,21 @@ class ServerThread(threading.Thread):
         print(f"[app] dubAvid {__version__} · server http://127.0.0.1:{d.port} · dữ liệu {d.data}"
               + (f" · ! cổng {d.cfg.port} đang bận" if d.port_conflict else ""), file=sys.stderr)
         d.schedule_apply()
+        asyncio.ensure_future(d.servers.autostart())  # dịch vụ đang chọn "Máy này" + đã cài → chạy lại
 
     def stop(self) -> None:
         async def _stop() -> None:
+            try:
+                await asyncio.wait_for(self.desk.servers.stop_all(), 20)  # tắt Ollama / Whisper / OmniVoice app mở
+            except Exception:  # noqa: BLE001
+                pass
             if self.runner:
                 await self.runner.cleanup()
 
         if self.loop.is_running():
             fut = asyncio.run_coroutine_threadsafe(_stop(), self.loop)
             try:
-                fut.result(5)
+                fut.result(30)
             except Exception:
                 pass
             self.loop.call_soon_threadsafe(self.loop.stop)

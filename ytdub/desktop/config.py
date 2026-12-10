@@ -75,6 +75,9 @@ class AppConfig:
     data_dir: str = ""
     # lựa chọn xuất video lần trước (phụ đề, cỡ chữ, chất lượng, âm lượng…) — mở lại giữ nguyên
     export: dict = field(default_factory=dict)
+    # tab Máy chủ: mỗi dịch vụ chạy ở đâu (llm/stt/tts → local | colab) + lựa chọn lần trước (model, giọng)
+    servers: dict = field(default_factory=dict)
+    server_opts: dict = field(default_factory=dict)
 
     @property
     def data_path(self) -> Path:
