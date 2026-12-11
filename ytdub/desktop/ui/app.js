@@ -92,16 +92,24 @@ function confirmBox(title, body, yes = "Xoá") {
 }
 
 async function copyText(t) {
+  // Chép kiểu cũ trước: trong cửa sổ app (Qt WebEngine), navigator.clipboard xin quyền và pywebview xử lý lỗi
+  // yêu cầu đó → lời gọi treo mãi, không chép được.
+  const ta = Object.assign(document.createElement("textarea"), { value: t });
+  ta.style.cssText = "position:fixed;opacity:0";
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
   try {
-    await navigator.clipboard.writeText(t);
-  } catch {
-    const ta = Object.assign(document.createElement("textarea"), { value: t });
-    document.body.append(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
+    ok = document.execCommand("copy");
+  } catch {}
+  ta.remove();
+  if (!ok) {
+    try {
+      await Promise.race([navigator.clipboard.writeText(t), new Promise((_, no) => setTimeout(no, 1500))]);
+      ok = true;
+    } catch {}
   }
-  toast("Đã chép");
+  toast(ok ? "Đã chép" : "Không chép được — bôi đen link rồi bấm Ctrl+C", ok ? "ok" : "bad");
 }
 
 async function saveFile(filename, content) {
