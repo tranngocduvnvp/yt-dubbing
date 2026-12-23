@@ -29,7 +29,7 @@ from ..pipeline import omni_voice_sps
 from . import config as cfgmod
 from . import jobs as jobmod
 from . import runtimes
-from . import library
+from . import library, localvid
 
 UI_DIR = Path(__file__).parent / "ui"
 FONTS_DIR = Path(__file__).parent.parent / "fonts"
@@ -439,6 +439,8 @@ class Desktop:
             meta = library._read_json(self.work / d["vid"] / "meta.json") or {}
             if len(d["vid"]) != 11 and str(meta.get("url", "")).startswith("http"):
                 target = meta["url"]  # TikTok / Douyin… mở trang gốc
+            elif localvid.is_local(str(meta.get("url", ""))) and Path(meta["url"]).is_file():
+                target = meta["url"]  # video trên máy: mở bằng trình phát mặc định
             else:
                 target = f"https://www.youtube.com/watch?v={d['vid']}" + (f"&t={t}s" if t > 0 else "")
         elif what == "url" and str(d.get("url", "")).startswith("https://"):
@@ -485,11 +487,20 @@ class Desktop:
 
     async def probe(self, request: web.Request) -> web.Response:
         d = await _body(request)
-        url = self._resolve_url(str(d.get("url", "")))
+        raw = str(d.get("url", ""))
+        path = localvid.resolve(raw)
+        url = str(path) if path else self._resolve_url(raw)
         if not url:
-            return web.json_response({"ok": False, "error": "Không thấy link video trong ô"})
+            if re.match(r"^\s*['\"]?(/|~|[A-Za-z]:[\\/]|file://)", raw):
+                return web.json_response({"ok": False, "error": "Không thấy file video này trên máy"})
+            return web.json_response({"ok": False, "error": "Không thấy link video hay đường dẫn file trong ô"})
         info, err = None, None
-        if douyin.is_douyin(url):  # yt-dlp không lấy được Douyin → đọc trang chia sẻ điện thoại kèm cookie
+        if path:  # video trên máy: đọc bằng ffmpeg, không cần mạng
+            try:
+                info = await asyncio.to_thread(localvid.info, path)
+            except Exception as e:
+                return web.json_response({"ok": False, "error": _err(e)})
+        elif douyin.is_douyin(url):  # yt-dlp không lấy được Douyin → đọc trang chia sẻ điện thoại kèm cookie
             if not self.cfg.cookies_browser:
                 return web.json_response({"ok": False, "error": (
                     "Douyin cần cookie trình duyệt. Mở douyin.com một lần trên Chrome (không cần đăng nhập), rồi vào "

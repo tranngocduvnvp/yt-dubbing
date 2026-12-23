@@ -63,7 +63,7 @@ const thumb = (id) => THUMBS[id] || `https://i.ytimg.com/vi/${encodeURIComponent
 const thumbHd = (id) => THUMBS[id] || `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`;
 const LANGS = { auto: "Tự nhận", en: "Tiếng Anh", zh: "Tiếng Trung", ja: "Tiếng Nhật", ko: "Tiếng Hàn" };
 const LANG_SHORT = { en: "Anh", zh: "Trung", ja: "Nhật", ko: "Hàn", yue: "Quảng Đông" };
-const PLATFORM = (p) => ({ TikTok: "TikTok", Douyin: "Douyin", BiliBili: "Bilibili", Kuaishou: "Kuaishou" })[p] || p;
+const PLATFORM = (p) => ({ TikTok: "TikTok", Douyin: "Douyin", BiliBili: "Bilibili", Kuaishou: "Kuaishou", Local: "File trên máy" })[p] || p;
 
 // ---------- thông báo ----------
 function toast(msg, kind = "ok", ms = 3200) {
@@ -398,7 +398,7 @@ async function openDrawer(vid) {
   $("#d-mp4").classList.toggle("hidden", !CUR.outputs.length);
   $("#d-render").classList.toggle("hidden", !CUR.has_live);
   const yt = CUR.id.length === 11 && !CUR.url?.match(/tiktok|douyin|bilibili/);
-  $("#d-yt").innerHTML = `<i data-icon="play"></i>${yt ? "Xem có thuyết minh" : `Mở trang ${esc(PLATFORM(CUR.platform) || "gốc")}`}`;
+  $("#d-yt").innerHTML = `<i data-icon="play"></i>${yt ? "Xem có thuyết minh" : CUR.platform === "Local" ? "Mở video gốc" : `Mở trang ${esc(PLATFORM(CUR.platform) || "gốc")}`}`;
   $("#d-mode button[data-m=en]").textContent = LANGS[CUR.lang] && CUR.lang !== "en" ? LANGS[CUR.lang] : "English";
   paintIcons($("#drawer"));
   renderLines();
@@ -946,7 +946,7 @@ $("#dub-url").addEventListener("keydown", (e) => e.key === "Enter" && dubCheck()
 $("#dub-url").addEventListener("input", () => {
   DUB = null;
   $("#dub-start").disabled = true;
-  $("#dub-start-note").textContent = "Dán link rồi bấm Kiểm tra.";
+  $("#dub-start-note").textContent = "Dán link (hoặc chọn file video) rồi bấm Kiểm tra.";
 });
 $("#dub-url").addEventListener("paste", () => setTimeout(dubCheck, 50));
 $("#dub-paste").onclick = async () => {
@@ -956,6 +956,14 @@ $("#dub-paste").onclick = async () => {
   } catch {
     toast("Bấm vào ô rồi Ctrl+V", "info");
   }
+};
+$("#dub-file").onclick = async () => {
+  const py = window.pywebview?.api;
+  if (!py?.pick_video) return toast("Dán đường dẫn file video vào ô, ví dụ /home/ban/Videos/a.mp4", "info", 5000);
+  const p = await py.pick_video();
+  if (!p) return;
+  $("#dub-url").value = p;
+  dubCheck();
 };
 $("#open-out").onclick = () => openThing("out");
 

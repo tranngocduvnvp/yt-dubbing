@@ -179,3 +179,37 @@ def test_translator_drops_unsupported_params_and_providers():
     assert providers.detect("https://dashscope-intl.aliyuncs.com/compatible-mode/v1") == "qwen_intl"
     assert providers.extra_body("https://api.openai.com/v1", False) is None
     assert providers.extra_body("https://dashscope.aliyuncs.com/compatible-mode/v1", False) == {"enable_thinking": False}
+
+
+def test_probe_local_video_file(tmp_path, monkeypatch):
+    import subprocess
+
+    from ytdub import audio
+    from ytdub.desktop import config, localvid
+    from ytdub.desktop.jobs import Job, JobManager
+    from ytdub.desktop.server import Desktop
+
+    monkeypatch.setenv("YTDUB_CONFIG_DIR", str(tmp_path / "cfg"))
+    vid_file = tmp_path / "my clip.mp4"
+    subprocess.run([audio.ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:d=3",
+                    "-f", "lavfi", "-i", "sine=f=440:d=3", "-shortest", "-pix_fmt", "yuv420p", str(vid_file)],
+                   check=True)
+    assert localvid.resolve(f"'{vid_file}'") == vid_file and localvid.resolve(f"file://{vid_file}") == vid_file
+    assert localvid.resolve("https://youtu.be/x") is None and localvid.resolve(str(tmp_path / "nope.mp4")) is None
+    c = config.AppConfig(data_dir=str(tmp_path))
+
+    async def run():
+        d = Desktop(c, False, "s" * 24)
+        h = {"X-Ytdub-Admin": "s" * 24}
+        async with TestClient(TestServer(d.app)) as cl:
+            r = await (await cl.post("/api/admin/probe", json={"url": f'"{vid_file}"'}, headers=h)).json()
+            miss = await (await cl.post("/api/admin/probe", json={"url": "/no/such.mp4"}, headers=h)).json()
+        j = Job(id="j", kind="offline", vid=r["vid"], url=r["url"], opts={})
+        got = await JobManager._download(d.jobs, j, tmp_path, 720, 0, 1)
+        return r, miss, got
+
+    r, miss, got = asyncio.run(run())
+    assert r["ok"] and r["vid"].startswith("local-") and r["title"] == "my clip" and 2.5 < r["duration"] < 3.5
+    assert r["platform"] == "Local" and not r["is_youtube"] and r["thumbnail"].startswith("data:image/jpeg")
+    assert not miss["ok"] and "trên máy" in miss["error"]
+    assert got == vid_file

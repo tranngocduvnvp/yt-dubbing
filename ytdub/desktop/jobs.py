@@ -12,6 +12,7 @@ xem trước giống hệt video ra.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import json
 import re
@@ -31,7 +32,7 @@ from ..models import Segment
 from ..omnivoice import OmniVoiceError, _wav_to_float
 from ..pipeline import Options, compute_slots, fit_segments, fit_segments_omni, place, write_srt
 from ..segment import chunk_words, compute_chunk_slots
-from . import library
+from . import library, localvid
 
 VID_IN_URL = re.compile(r"(?:v=|/shorts/|youtu\.be/|/embed/|/live/)([A-Za-z0-9_-]{11})")
 SAMPLE = ("Hôm nay chúng ta sẽ tìm hiểu cách mô hình này hoạt động từ bên trong.",
@@ -105,6 +106,12 @@ async def thumbnail(cache: Path, vid: str, url: str | None = None) -> Path | Non
     if p.exists() and p.stat().st_size > 2000:
         return p
     cache.mkdir(parents=True, exist_ok=True)
+    if url and url.startswith("data:image/"):  # video trên máy: ảnh bìa ffmpeg cắt sẵn
+        try:
+            p.write_bytes(base64.b64decode(url.split(",", 1)[1]))
+            return p
+        except (ValueError, IndexError, OSError):
+            return None
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as s:
             urls = [f"https://i.ytimg.com/vi/{vid}/{n}.jpg" for n in ("maxresdefault", "sddefault", "hqdefault")]
@@ -273,6 +280,11 @@ class JobManager:
         def prog(x: float) -> None:
             loop.call_soon_threadsafe(self._set, j, None, lo + (hi - lo) * x)
 
+        if localvid.is_local(j.url):  # video trên máy: dùng thẳng file gốc
+            p = Path(j.url)
+            if not p.is_file():
+                raise RuntimeError(f"Không thấy file video: {p} (đã bị xoá hoặc chuyển chỗ?)")
+            return p
         # lần đầu dùng phiên lúc Kiểm tra link (TikTok / Douyin chặn mở trang lần hai); sau đó mở phiên mới
         if douyin.is_douyin(j.url):  # Douyin: tải thẳng mp4 từ link phát lấy lúc Kiểm tra
             out = workdir / f"video_{height}p.mp4"
@@ -373,7 +385,11 @@ class JobManager:
         self._set(j, "Đọc thông tin video", 0.01, True)
         info = d.probe_cache.get(j.vid) or {}
         if "extractor_key" not in info:  # chưa Kiểm tra (vd bấm Làm lại sau khi mở lại app)
-            if douyin.is_douyin(j.url):
+            if localvid.is_local(j.url):
+                if not Path(j.url).is_file():
+                    raise RuntimeError(f"Không thấy file video: {j.url} (đã bị xoá hoặc chuyển chỗ?)")
+                info = await asyncio.to_thread(localvid.info, Path(j.url))
+            elif douyin.is_douyin(j.url):
                 info = await asyncio.to_thread(self.desk.douyin_info, j.url)
                 self.desk.probe_cache[j.vid] = {**info, "_url": j.url}
             elif tiktok.is_tiktok(j.url):

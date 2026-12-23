@@ -119,6 +119,19 @@ class JsApi:
             return ""
         return res if isinstance(res, str) else res[0]
 
+    def pick_video(self) -> str:
+        import webview
+
+        from .localvid import VIDEO_EXT
+
+        kind = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
+        start = next((str(p) for p in (Path.home() / "Videos", Path.home() / "Downloads", Path.home()) if p.is_dir()))
+        types = ("Video (" + ";".join(f"*{e}" for e in VIDEO_EXT) + ")", "Tất cả file (*.*)")
+        res = self._window.create_file_dialog(kind, directory=start, allow_multiple=False, file_types=types)
+        if not res:
+            return ""
+        return res if isinstance(res, str) else res[0]
+
 
 def _window(url: str, debug: bool) -> bool:
     """Mở cửa sổ ứng dụng; trả False nếu máy không mở được (thiếu WebView2 / Qt / GTK) để chuyển sang trình duyệt."""
